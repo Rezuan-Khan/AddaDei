@@ -1,0 +1,6 @@
+{
+  "name": "Adda Dei",
+  "description": "Anonymous, text-only 1-to-1 chats for adults. Built for Bangladesh first, open worldwide — write in Bangla, Banglish, or English.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
