@@ -24,23 +24,6 @@ export function getOrCreateDeviceId(): string {
   }
 }
 
-// Coarse browser attributes sent to the server and immediately HMAC-hashed for 7-day ban evasion checks.
-export function getBrowserFingerprint(): string {
-  if (typeof window === 'undefined') {
-    return 'ssr';
-  }
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown';
-    const lang = navigator.language || 'unknown';
-    const platform = navigator.platform || 'unknown';
-    const screenSize = `${window.screen?.width ?? 0}x${window.screen?.height ?? 0}x${window.screen?.colorDepth ?? 0}`;
-    const cores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0;
-    return [tz, lang, platform, screenSize, cores].join('|').slice(0, 280);
-  } catch {
-    return 'unknown';
-  }
-}
-
 export function saveCachedBan(ban: BanInfo): void {
   try {
     window.sessionStorage.setItem(CACHED_BAN_KEY, JSON.stringify(ban));

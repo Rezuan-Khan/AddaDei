@@ -4,9 +4,7 @@ import {
   ArrowLeft,
   Ban,
   Flag,
-  LogOut,
-  SkipForward,
-  SlidersHorizontal,
+  MoreVertical,
   X,
 } from 'lucide-react';
 import {
@@ -26,13 +24,18 @@ import { AddaDeiLogo } from '@/src/components/AddaDeiLogo';
 import { BottomSheet } from '@/src/components/BottomSheet';
 import { AgeReminderModal } from '@/src/components/chat/AgeReminderModal';
 import { ChatComposer } from '@/src/components/chat/ChatComposer';
+import { ChatMenu } from '@/src/components/chat/ChatMenu';
 import { EntryGate } from '@/src/components/chat/EntryGate';
 import { MessageBubble } from '@/src/components/chat/MessageBubble';
+import { OverlappingCupsMark } from '@/src/components/chat/OverlappingCupsMark';
 import { ReportSheet } from '@/src/components/chat/ReportSheet';
-import { SettingsPanel } from '@/src/components/chat/SettingsPanel';
+import {
+  SaveChatConfirmSheet,
+  SavedChatsSheet,
+} from '@/src/components/chat/SavedChatsSheet';
 import { SupportPopup } from '@/src/components/chat/SupportPopup';
+import { TypingIndicator } from '@/src/components/chat/TypingIndicator';
 import { WaitingScreen } from '@/src/components/chat/WaitingScreen';
-import { ClinkingCups } from '@/src/components/ClinkingCups';
 import {
   clearActiveChat,
   loadActiveChat,
@@ -45,11 +48,18 @@ import {
 } from '@/src/lib/chat-storage';
 import {
   clearCachedBan,
-  getBrowserFingerprint,
   getOrCreateDeviceId,
   saveCachedBan,
 } from '@/src/lib/device';
 import { Link, useRouter } from '@/src/lib/router';
+import {
+  deleteAllSavedChats,
+  deleteSavedChat,
+  getRemainingSavesToday,
+  loadSavedChats,
+  saveChatLocally,
+  type SavedChatRecord,
+} from '@/src/lib/saved-chats';
 import {
   getNotificationPermission,
   loadSettings,
@@ -65,97 +75,11 @@ import { getChatSocket } from '@/src/lib/socket';
 
 type ChatPhase = 'gate' | 'waiting' | 'active' | 'ended';
 
-const SIDEBAR_TIPS = [
-  'Phone numbers, links, emails, and social handles are replaced with *** automatically.',
-  'Live messages stay in memory only and disappear when the chat ends.',
-  'You can report, block, leave, or move to the next person at any time.',
-];
-
 function createClientMessageId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID().replace(/-/g, '');
   }
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-}
-
-interface SidePanelContentProps {
-  canModerate: boolean;
-  settings: ChatSettings;
-  notificationSupport: NotificationSupport;
-  onOpenReport: () => void;
-  onOpenBlock: () => void;
-  onToggleSound: (enabled: boolean) => void;
-  onToggleAlerts: (enabled: boolean) => void;
-}
-
-function SidePanelContent({
-  canModerate,
-  settings,
-  notificationSupport,
-  onOpenReport,
-  onOpenBlock,
-  onToggleSound,
-  onToggleAlerts,
-}: SidePanelContentProps) {
-  return (
-    <div className="space-y-6">
-      {canModerate && (
-        <div className="space-y-2 border-b border-line pb-5">
-          <h2 className="m-0 font-display text-sm font-bold text-ink">This chat</h2>
-          <button
-            type="button"
-            onClick={onOpenReport}
-            className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl border border-line bg-canvas px-3.5 py-2 text-left text-sm font-semibold text-terracotta-text transition-colors hover:bg-terracotta-soft cursor-pointer"
-          >
-            <Flag className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Report stranger</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenBlock}
-            className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl border border-line bg-canvas px-3.5 py-2 text-left text-sm font-semibold text-ink transition-colors hover:bg-canvas-subtle cursor-pointer"
-          >
-            <Ban className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Block stranger</span>
-          </button>
-        </div>
-      )}
-
-      <SettingsPanel
-        settings={settings}
-        notificationSupport={notificationSupport}
-        onToggleSound={onToggleSound}
-        onToggleAlerts={onToggleAlerts}
-      />
-
-      <div className="border-t border-line pt-5">
-        <h2 className="m-0 font-display text-sm font-bold text-ink">Safety tips</h2>
-        <ul className="mt-2.5 list-none space-y-2.5 p-0 text-sm leading-relaxed text-muted">
-          {SIDEBAR_TIPS.map((tip) => (
-            <li key={tip}>{tip}</li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="hidden border-t border-line pt-5 lg:block">
-        <h2 className="m-0 font-display text-sm font-bold text-ink">Keyboard shortcuts</h2>
-        <dl className="mt-2.5 space-y-1.5 text-sm">
-          <div className="flex items-center justify-between gap-3">
-            <dt className="text-muted">Send message</dt>
-            <dd className="m-0 font-semibold text-ink">Enter</dd>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <dt className="text-muted">New line</dt>
-            <dd className="m-0 font-semibold text-ink">Shift + Enter</dd>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <dt className="text-muted">Next stranger</dt>
-            <dd className="m-0 font-semibold text-ink">Esc twice</dd>
-          </div>
-        </dl>
-      </div>
-    </div>
-  );
 }
 
 export function ChatPage() {
@@ -177,9 +101,6 @@ export function ChatPage() {
   const [detectedCountry, setDetectedCountry] = useState<string | null>(null);
   const [countryChecked, setCountryChecked] = useState(false);
 
-  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
-  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [severeWords, setSevereWords] = useState<string[]>(DEFAULT_WORD_LIST.severe);
 
   const [roomId, setRoomId] = useState<string | null>(() => initialStoredChat?.roomId ?? null);
@@ -196,7 +117,6 @@ export function ChatPage() {
   );
   const [endReason, setEndReason] = useState<ChatEndReason | null>(null);
   const [canReportRecent, setCanReportRecent] = useState(false);
-  const [matchKey, setMatchKey] = useState(0);
 
   const [draft, setDraft] = useState('');
   const [submittingGate, setSubmittingGate] = useState(false);
@@ -207,10 +127,16 @@ export function ChatPage() {
   const [warningBanner, setWarningBanner] = useState<string | null>(null);
   const [maskedHint, setMaskedHint] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const [confirmNextArmed, setConfirmNextArmed] = useState(false);
   const [leaveSheetOpen, setLeaveSheetOpen] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(min-width: 768px)').matches
+      : false,
+  );
   const [reportSheetOpen, setReportSheetOpen] = useState(false);
   const [reportSubmitting, setReportSubmitting] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
@@ -218,6 +144,15 @@ export function ChatPage() {
   const [blockSubmitting, setBlockSubmitting] = useState(false);
   const [supportPopupOpen, setSupportPopupOpen] = useState(false);
   const [ageReminderOpen, setAgeReminderOpen] = useState(false);
+  const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedChatsOpen, setSavedChatsOpen] = useState(false);
+  const [savedChats, setSavedChats] = useState<SavedChatRecord[]>(() => loadSavedChats().data);
+  const [savedChatsError, setSavedChatsError] = useState<string | null>(null);
+  const [remainingSavesToday, setRemainingSavesToday] = useState<number>(() =>
+    getRemainingSavesToday(),
+  );
+  const [partnerTyping, setPartnerTyping] = useState(false);
   const [openPickerMessageId, setOpenPickerMessageId] = useState<string | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [settings, setSettings] = useState<ChatSettings>(() => loadSettings());
@@ -229,8 +164,7 @@ export function ChatPage() {
     initialStoredChat?.sessionToken ?? loadSessionToken(),
   );
   const deviceIdRef = useRef<string | null>(null);
-  const fingerprintRef = useRef<string | null>(null);
-  const turnstileTokenRef = useRef<string | null>(null);
+  const honeypotRef = useRef<string>('');
   const phaseRef = useRef<ChatPhase>(phase);
   const regionRef = useRef<RegionPreference>(region);
   const ageRef = useRef<boolean>(ageConfirmed);
@@ -238,20 +172,91 @@ export function ChatPage() {
   const settingsRef = useRef<ChatSettings>(settings);
   const confirmNextTimerRef = useRef<number | null>(null);
   const maskedHintTimerRef = useRef<number | null>(null);
+  const saveNoticeTimerRef = useRef<number | null>(null);
   const recentReportTimerRef = useRef<number | null>(null);
   const lastSeenSentRef = useRef<string | null>(null);
   const seenIncomingIdsRef = useRef<Set<string>>(new Set());
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const isNearBottomRef = useRef(true);
-  const hasRestoredOnMountRef = useRef(Boolean(initialStoredChat));
   const pendingJoinRegionRef = useRef<RegionPreference | null>(null);
 
   phaseRef.current = phase;
   regionRef.current = region;
   ageRef.current = ageConfirmed;
   rulesRef.current = rulesAccepted;
-  turnstileTokenRef.current = turnstileToken;
   settingsRef.current = settings;
+
+  // Track viewport width so the three-dot menu opens as a popover on desktop and bottom sheet on phones.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) {
+      return;
+    }
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const refreshSavedChats = useCallback(() => {
+    const result = loadSavedChats();
+    setSavedChats(result.data);
+    setSavedChatsError(result.ok ? null : (result.error ?? null));
+    setRemainingSavesToday(getRemainingSavesToday());
+  }, []);
+
+  const showTemporarySaveNotice = useCallback((message: string) => {
+    setSaveNotice(message);
+    if (saveNoticeTimerRef.current !== null) {
+      window.clearTimeout(saveNoticeTimerRef.current);
+    }
+    saveNoticeTimerRef.current = window.setTimeout(() => {
+      setSaveNotice(null);
+      saveNoticeTimerRef.current = null;
+    }, 4000);
+  }, []);
+
+  const handleOpenSaveConfirm = useCallback(() => {
+    refreshSavedChats();
+    setSaveError(null);
+    setSaveConfirmOpen(true);
+  }, [refreshSavedChats]);
+
+  const handleConfirmSaveChat = useCallback(() => {
+    const result = saveChatLocally(messages, partnerCountry);
+    if (!result.ok) {
+      setSaveError(result.error ?? 'Could not save this chat on your device.');
+      setRemainingSavesToday(getRemainingSavesToday());
+      return;
+    }
+    setSaveConfirmOpen(false);
+    setSaveError(null);
+    refreshSavedChats();
+    showTemporarySaveNotice('Chat saved on this phone for 24 hours.');
+  }, [messages, partnerCountry, refreshSavedChats, showTemporarySaveNotice]);
+
+  const handleOpenSavedChats = useCallback(() => {
+    refreshSavedChats();
+    setSavedChatsOpen(true);
+  }, [refreshSavedChats]);
+
+  const handleDeleteSavedChat = useCallback((id: string) => {
+    const result = deleteSavedChat(id);
+    setSavedChats(result.data);
+    setSavedChatsError(result.ok ? null : (result.error ?? null));
+  }, []);
+
+  const handleDeleteAllSavedChats = useCallback(() => {
+    const result = deleteAllSavedChats();
+    setSavedChats(result.data);
+    setSavedChatsError(result.ok ? null : (result.error ?? null));
+  }, []);
+
+  // Typing on/off intent only (never draft text). Server relay is intentionally left untouched.
+  const handleTypingChange = useCallback((_isTyping: boolean) => {
+    // Ready for an optional future typing relay without sending draft content.
+  }, []);
 
   const handleToggleSound = useCallback((enabled: boolean) => {
     setSettings((prev) => {
@@ -297,16 +302,7 @@ export function ChatPage() {
     if (!deviceIdRef.current) {
       deviceIdRef.current = getOrCreateDeviceId();
     }
-    if (!fingerprintRef.current) {
-      fingerprintRef.current = getBrowserFingerprint();
-    }
-    return { deviceId: deviceIdRef.current, fingerprint: fingerprintRef.current };
-  }, []);
-
-  const resetTurnstile = useCallback(() => {
-    turnstileTokenRef.current = null;
-    setTurnstileToken(null);
-    setTurnstileResetKey((prev) => prev + 1);
+    return { deviceId: deviceIdRef.current };
   }, []);
 
   const clearMaskedHint = useCallback(() => {
@@ -323,18 +319,6 @@ export function ChatPage() {
       recentReportTimerRef.current = null;
     }
     setCanReportRecent(false);
-  }, []);
-
-  // Keep /chat marked noindex whenever mounted.
-  useEffect(() => {
-    const meta = document.createElement('meta');
-    meta.name = 'robots';
-    meta.content = 'noindex, nofollow';
-    meta.setAttribute('data-adda-noindex', 'true');
-    document.head.appendChild(meta);
-    return () => {
-      meta.remove();
-    };
   }, []);
 
   // Persist tab gate preference so canceling the queue keeps choices handy.
@@ -400,34 +384,21 @@ export function ChatPage() {
       setReportSheetOpen(false);
       setBlockSheetOpen(false);
       setLeaveSheetOpen(false);
-      setDrawerOpen(false);
+      setMenuOpen(false);
+      setSaveConfirmOpen(false);
+      setSavedChatsOpen(false);
       setSupportPopupOpen(false);
       setAgeReminderOpen(false);
+      setPartnerTyping(false);
       phaseRef.current = 'gate';
       navigate('/banned', { replace: true });
     },
     [clearConfirmNext, clearMaskedHint, clearRecentReportWindow, navigate],
   );
 
-  // Load runtime Turnstile config, editable severe word list, and check active ban status on mount.
+  // Load severe word list and check active ban status on mount.
   useEffect(() => {
     let active = true;
-
-    fetch('/api/config')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { turnstileSiteKey?: string | null } | null) => {
-        if (!active || !data) {
-          return;
-        }
-        setTurnstileSiteKey(
-          typeof data.turnstileSiteKey === 'string' && data.turnstileSiteKey.length > 0
-            ? data.turnstileSiteKey
-            : null,
-        );
-      })
-      .catch(() => {
-        // Leave Turnstile disabled if config request fails.
-      });
 
     fetch('/api/safety/word-list')
       .then((res) => (res.ok ? res.json() : null))
@@ -443,11 +414,11 @@ export function ChatPage() {
       });
 
     if (phaseRef.current === 'gate') {
-      const { deviceId, fingerprint } = getIdentity();
+      const { deviceId } = getIdentity();
       fetch('/api/safety/ban-status', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ deviceId, fingerprint }),
+        body: JSON.stringify({ deviceId }),
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((data: { banned?: boolean; ban?: BanInfo } | null) => {
@@ -559,15 +530,13 @@ export function ChatPage() {
       clearConfirmNext();
 
       const doJoin = () => {
-        const { deviceId, fingerprint } = getIdentity();
-        const usedToken = turnstileTokenRef.current ?? undefined;
+        const { deviceId } = getIdentity();
         socket.emit(
           'queue:join',
           {
             sessionToken: sessionTokenRef.current ?? undefined,
             deviceId,
-            fingerprint,
-            turnstileToken: usedToken,
+            honeypot: honeypotRef.current || undefined,
             region: chosenRegion,
             ageConfirmed: ageRef.current,
             rulesAccepted: rulesRef.current,
@@ -579,16 +548,10 @@ export function ChatPage() {
                 redirectToBan(ack.ban);
                 return;
               }
-              if (ack?.requireTurnstile) {
-                resetTurnstile();
-              }
               setErrorBanner(ack?.error ?? 'Could not join the queue. Please try again.');
               phaseRef.current = 'gate';
               setPhase('gate');
               return;
-            }
-            if (usedToken) {
-              resetTurnstile();
             }
             if (ack.sessionToken) {
               sessionTokenRef.current = ack.sessionToken;
@@ -620,7 +583,6 @@ export function ChatPage() {
       clearRecentReportWindow,
       getIdentity,
       redirectToBan,
-      resetTurnstile,
     ],
   );
 
@@ -633,13 +595,12 @@ export function ChatPage() {
       setErrorBanner(null);
 
       if (phaseRef.current === 'active' && sessionTokenRef.current) {
-        const { deviceId, fingerprint } = getIdentity();
+        const { deviceId } = getIdentity();
         socket.emit(
           'session:resume',
-          { sessionToken: sessionTokenRef.current, deviceId, fingerprint },
+          { sessionToken: sessionTokenRef.current, deviceId },
           (ack) => {
             setResuming(false);
-            hasRestoredOnMountRef.current = false;
             if (ack?.status === 'banned' && ack.ban) {
               redirectToBan(ack.ban);
               return;
@@ -744,7 +705,7 @@ export function ChatPage() {
       setSubmittingGate(false);
       setResuming(false);
       setOpenPickerMessageId(null);
-      setMatchKey((prev) => prev + 1);
+      setPartnerTyping(false);
       clearConfirmNext();
       phaseRef.current = 'active';
       setPhase('active');
@@ -835,26 +796,8 @@ export function ChatPage() {
       window.requestAnimationFrame(() => scrollToBottom(true));
     };
 
-    const onError = ({
-      message,
-      requireTurnstile,
-    }: {
-      message: string;
-      requireTurnstile?: boolean;
-    }) => {
+    const onError = ({ message }: { message: string }) => {
       setErrorBanner(message);
-      if (requireTurnstile) {
-        resetTurnstile();
-        clearActiveChat();
-        clearConfirmNext();
-        setRoomId(null);
-        setMessages([]);
-        setSeenUpToId(null);
-        setPartnerCountry(null);
-        setWaitingNotice(null);
-        phaseRef.current = 'gate';
-        setPhase('gate');
-      }
     };
 
     const onSafetyWarning = ({ message }: { message: string }) => {
@@ -921,7 +864,6 @@ export function ChatPage() {
     getIdentity,
     joinQueue,
     redirectToBan,
-    resetTurnstile,
     scrollToBottom,
   ]);
 
@@ -942,6 +884,10 @@ export function ChatPage() {
       clearConfirmNext();
       clearMaskedHint();
       clearRecentReportWindow();
+      if (saveNoticeTimerRef.current !== null) {
+        window.clearTimeout(saveNoticeTimerRef.current);
+        saveNoticeTimerRef.current = null;
+      }
       const socket = getChatSocket();
       if (phaseRef.current === 'waiting' && socket.connected) {
         socket.emit('queue:cancel');
@@ -979,7 +925,7 @@ export function ChatPage() {
       confirmNextTimerRef.current = window.setTimeout(() => {
         setConfirmNextArmed(false);
         confirmNextTimerRef.current = null;
-      }, 4000);
+      }, 3000);
       return;
     }
 
@@ -991,6 +937,7 @@ export function ChatPage() {
     setSeenUpToId(null);
     setRoomId(null);
     setPartnerCountry(null);
+    setPartnerTyping(false);
     setDraft('');
     setWaitingNotice(null);
     setWarningBanner(null);
@@ -1014,9 +961,11 @@ export function ChatPage() {
       }
       if (
         leaveSheetOpen ||
-        drawerOpen ||
+        menuOpen ||
         reportSheetOpen ||
         blockSheetOpen ||
+        saveConfirmOpen ||
+        savedChatsOpen ||
         supportPopupOpen ||
         ageReminderOpen
       ) {
@@ -1037,11 +986,13 @@ export function ChatPage() {
   }, [
     ageReminderOpen,
     blockSheetOpen,
-    drawerOpen,
     handleNextTap,
     leaveSheetOpen,
+    menuOpen,
     openPickerMessageId,
     reportSheetOpen,
+    saveConfirmOpen,
+    savedChatsOpen,
     supportPopupOpen,
   ]);
 
@@ -1071,7 +1022,9 @@ export function ChatPage() {
     setAgeReminderOpen(false);
     setReportSheetOpen(false);
     setBlockSheetOpen(false);
-    setDrawerOpen(false);
+    setMenuOpen(false);
+    setSaveConfirmOpen(false);
+    setSavedChatsOpen(false);
     clearConfirmNext();
     clearActiveChat();
     clearMaskedHint();
@@ -1084,6 +1037,7 @@ export function ChatPage() {
     setMessages([]);
     setSeenUpToId(null);
     setPartnerCountry(null);
+    setPartnerTyping(false);
     setDraft('');
     setEndReason(null);
     setWarningBanner(null);
@@ -1105,14 +1059,14 @@ export function ChatPage() {
   };
 
   const handleOpenReport = () => {
-    setDrawerOpen(false);
+    setMenuOpen(false);
     setOpenPickerMessageId(null);
     setReportError(null);
     setReportSheetOpen(true);
   };
 
   const handleOpenBlock = () => {
-    setDrawerOpen(false);
+    setMenuOpen(false);
     setOpenPickerMessageId(null);
     setBlockSheetOpen(true);
   };
@@ -1132,7 +1086,7 @@ export function ChatPage() {
         return;
       }
       setReportSheetOpen(false);
-      setDrawerOpen(false);
+      setMenuOpen(false);
       clearActiveChat();
       clearConfirmNext();
       clearMaskedHint();
@@ -1141,18 +1095,11 @@ export function ChatPage() {
       setMessages([]);
       setSeenUpToId(null);
       setPartnerCountry(null);
+      setPartnerTyping(false);
       setDraft('');
       setEndReason(null);
       setWarningBanner(null);
       setErrorBanner(null);
-
-      if (ack.requireTurnstile) {
-        resetTurnstile();
-        setGateNotice('Report submitted. Complete the check to start a new chat.');
-        phaseRef.current = 'gate';
-        setPhase('gate');
-        return;
-      }
 
       setWaitingNotice('Report submitted. Finding someone new…');
       phaseRef.current = 'waiting';
@@ -1171,7 +1118,7 @@ export function ChatPage() {
     socket.emit('chat:block', (ack) => {
       setBlockSubmitting(false);
       setBlockSheetOpen(false);
-      setDrawerOpen(false);
+      setMenuOpen(false);
       if (!ack?.ok) {
         setErrorBanner(ack?.error ?? 'Could not block this person.');
         return;
@@ -1189,7 +1136,7 @@ export function ChatPage() {
       setWarningBanner(null);
       setErrorBanner(null);
       setWaitingNotice(null);
-      setGateNotice('Person blocked. You will not be matched again for 30 days.');
+      setGateNotice('Person blocked. You will not be matched again while the server runs.');
       phaseRef.current = 'gate';
       setPhase('gate');
     });
@@ -1312,416 +1259,345 @@ export function ChatPage() {
       : 'Connection lost — waiting up to 2 minutes for them to reconnect…';
 
   const canModerate = phase === 'active' || (phase === 'ended' && canReportRecent);
+  const showDifferentCountry =
+    partnerCountry !== null &&
+    Boolean(detectedCountry) &&
+    partnerCountry.code.toUpperCase() !== detectedCountry!.toUpperCase();
 
   return (
-    <div className="flex h-[100dvh] w-full flex-col bg-canvas text-ink pt-safe pb-safe md:p-5 lg:p-6">
-      <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 gap-6">
-        {/* Main chat column: full screen on phone, centered card on tablet, paired with sidebar on desktop */}
-        <section
-          aria-label="Chat workspace"
-          className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col bg-surface md:overflow-hidden md:rounded-2xl md:border md:border-line md:shadow-[var(--shadow-soft)] lg:mx-0 lg:max-w-none"
-        >
-          <header className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-2.5 sm:gap-3 sm:px-5">
-            <div className="flex min-w-0 items-center gap-2">
-              {phase !== 'active' ? (
-                <Link
-                  to="/"
-                  aria-label="Back to home"
-                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface-hover hover:text-ink"
-                >
-                  <ArrowLeft className="h-5 w-5" aria-hidden="true" />
-                </Link>
-              ) : (
+    <div className="flex h-[100dvh] w-full flex-col bg-canvas text-ink pt-safe pb-safe">
+      <div className="mx-auto flex min-h-0 w-full max-w-[680px] flex-1 flex-col">
+        {/* Slim single-row top bar */}
+        <header className="relative flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-canvas px-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {phase === 'gate' && (
+              <Link
+                to="/"
+                aria-label="Back to home"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-hover hover:text-ink"
+              >
+                <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+              </Link>
+            )}
+
+            {phase === 'active' || phase === 'ended' ? (
+              <>
+                <OverlappingCupsMark className="h-7 w-9 shrink-0" />
+                <div className="min-w-0">
+                  <h1 className="m-0 truncate font-display text-[15px] font-bold leading-tight text-ink">
+                    {phase === 'ended'
+                      ? 'Chat ended'
+                      : partnerTyping
+                        ? 'Stranger is typing…'
+                        : 'Connected'}
+                  </h1>
+                  {showDifferentCountry && partnerCountry && (
+                    <p className="m-0 truncate text-xs leading-tight text-muted">
+                      <span aria-hidden="true" className="mr-1">
+                        {partnerCountry.flag}
+                      </span>
+                      {partnerCountry.name}
+                    </p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <Link to="/" className="inline-flex items-center gap-2 no-underline">
+                <AddaDeiLogo variant="badge" className="h-7 w-7 shrink-0" />
+                <span className="truncate font-display text-base font-bold text-ink">
+                  Adda Dei
+                </span>
+              </Link>
+            )}
+          </div>
+
+          <div className="relative shrink-0">
+            <button
+              ref={menuButtonRef}
+              type="button"
+              onClick={() => {
+                refreshSavedChats();
+                setMenuOpen((prev) => !prev);
+              }}
+              aria-label="Chat menu"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink transition-colors hover:bg-surface-hover cursor-pointer"
+            >
+              <MoreVertical className="h-5 w-5" aria-hidden="true" />
+            </button>
+
+            <ChatMenu
+              open={menuOpen}
+              isDesktop={isDesktop}
+              anchorRef={menuButtonRef}
+              showChatActions={phase === 'active'}
+              showModerationActions={canModerate}
+              savedCount={savedChats.length}
+              settings={settings}
+              notificationSupport={notificationSupport}
+              onClose={() => setMenuOpen(false)}
+              onEndChat={() => setLeaveSheetOpen(true)}
+              onReport={handleOpenReport}
+              onBlock={handleOpenBlock}
+              onSaveChat={handleOpenSaveConfirm}
+              onOpenSavedChats={handleOpenSavedChats}
+              onToggleSound={handleToggleSound}
+              onToggleAlerts={handleToggleAlerts}
+            />
+          </div>
+        </header>
+
+        {/* Subtle status banners for reconnect / partner disconnect / warnings / save feedback */}
+        {reconnecting && (phase === 'active' || phase === 'waiting') && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="shrink-0 border-b border-line bg-canvas-subtle px-4 py-2 text-center text-sm font-medium text-ink"
+          >
+            Connection dropped — reconnecting…
+          </div>
+        )}
+
+        {resuming && phase === 'active' && !reconnecting && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="shrink-0 border-b border-line bg-canvas-subtle px-4 py-2 text-center text-sm font-medium text-muted"
+          >
+            Restoring your chat…
+          </div>
+        )}
+
+        {phase === 'active' && !partnerConnected && !reconnecting && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="shrink-0 border-b border-line bg-terracotta-soft px-4 py-2 text-center text-sm font-medium text-terracotta-text"
+          >
+            {partnerWaitingCopy}
+          </div>
+        )}
+
+        {warningBanner && (phase === 'active' || phase === 'ended') && (
+          <div
+            role="alert"
+            className="flex shrink-0 items-center justify-between gap-3 border-b border-marigold/60 bg-canvas-subtle px-4 py-2 text-sm font-medium text-ink"
+          >
+            <span className="min-w-0 flex-1 text-center">{warningBanner}</span>
+            <button
+              type="button"
+              onClick={() => setWarningBanner(null)}
+              aria-label="Dismiss warning"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {maskedHint && phase === 'active' && !errorBanner && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-canvas-subtle px-4 py-1.5 text-xs font-medium text-muted sm:text-sm"
+          >
+            <span className="min-w-0 flex-1 text-center">
+              Contact details or links were replaced with ***.
+            </span>
+            <button
+              type="button"
+              onClick={clearMaskedHint}
+              aria-label="Dismiss notice"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {saveNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="shrink-0 border-b border-line bg-canvas-subtle px-4 py-2 text-center text-sm font-medium text-ink"
+          >
+            {saveNotice}
+          </div>
+        )}
+
+        {errorBanner && (phase === 'active' || phase === 'ended') && (
+          <div
+            role="alert"
+            className="shrink-0 border-b border-terracotta/30 bg-terracotta-soft px-4 py-2 text-center text-sm font-medium text-terracotta-text"
+          >
+            {errorBanner}
+          </div>
+        )}
+
+        <main id="main-content" className="relative flex min-h-0 flex-1 flex-col">
+          {phase === 'gate' && (
+            <EntryGate
+              region={region}
+              ageConfirmed={ageConfirmed}
+              rulesAccepted={rulesAccepted}
+              detectedCountry={detectedCountry}
+              countryChecked={countryChecked}
+              submitting={submittingGate}
+              notice={gateNotice}
+              error={errorBanner}
+              onRegionChange={setRegion}
+              onAgeChange={setAgeConfirmed}
+              onRulesChange={setRulesAccepted}
+              onSubmit={(honeypot) => {
+                honeypotRef.current = honeypot;
+                joinQueue(region);
+              }}
+            />
+          )}
+
+          {phase === 'waiting' && (
+            <WaitingScreen
+              region={region}
+              reconnecting={reconnecting}
+              notice={waitingNotice}
+              onCancel={handleCancelQueue}
+              onSwitchWorldwide={handleSwitchWorldwide}
+            />
+          )}
+
+          {(phase === 'active' || phase === 'ended') && (
+            <>
+              <div
+                ref={scrollContainerRef}
+                onScroll={handleScroll}
+                className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-4 sm:py-5"
+              >
+                <div className="flex flex-col">
+                  <p className="mb-5 m-0 text-center text-sm text-muted">
+                    You are now chatting with a stranger. Say hi!
+                  </p>
+
+                  {/* Message list */}
+                  <div
+                    role="log"
+                    aria-live="polite"
+                    aria-relevant="additions"
+                    aria-label="Chat messages"
+                    className="flex flex-col space-y-1.5"
+                  >
+                    {messages.map((msg, index) => {
+                      const nextMsg = messages[index + 1];
+                      const isLastInGroup =
+                        !nextMsg ||
+                        nextMsg.sender !== msg.sender ||
+                        nextMsg.sentAt - msg.sentAt > 120_000;
+                      const isLastMessage = index === messages.length - 1;
+                      const showSeen = msg.sender === 'me' && msg.id === latestSeenMessageId;
+                      const showTime = isLastInGroup || isLastMessage || showSeen;
+                      const topGap =
+                        index > 0 && messages[index - 1].sender !== msg.sender ? 'mt-3' : '';
+
+                      return (
+                        <div key={msg.id} className={topGap}>
+                          <MessageBubble
+                            message={msg}
+                            showSeen={showSeen}
+                            showTime={showTime}
+                            pickerOpen={openPickerMessageId === msg.id}
+                            openPickerBelow={index === 0}
+                            canReact={phase === 'active'}
+                            onTogglePicker={() =>
+                              setOpenPickerMessageId((prev) => (prev === msg.id ? null : msg.id))
+                            }
+                            onReact={(emoji) => handleReact(msg.id, emoji)}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Muted ended line when stranger leaves */}
+                  {phase === 'ended' && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="mt-7 flex flex-col items-center gap-2 text-center"
+                    >
+                      <p className="m-0 text-sm font-medium text-muted">
+                        {endReason === 'partner-timeout'
+                          ? 'Stranger left the chat'
+                          : 'Stranger left the chat'}
+                      </p>
+                      {canReportRecent && (
+                        <div className="flex flex-wrap items-center justify-center gap-3">
+                          <button
+                            type="button"
+                            onClick={handleOpenReport}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-semibold text-terracotta-text underline-offset-4 hover:underline cursor-pointer"
+                          >
+                            <Flag className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>Report</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleOpenBlock}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-semibold text-terracotta-text underline-offset-4 hover:underline cursor-pointer"
+                          >
+                            <Ban className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>Block</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {showJumpToLatest && (
                 <button
                   type="button"
-                  onClick={() => setLeaveSheetOpen(true)}
-                  aria-label="Leave chat"
-                  className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface-hover hover:text-ink sm:inline-flex lg:hidden cursor-pointer"
+                  onClick={() => scrollToBottom(true)}
+                  className="absolute bottom-24 left-1/2 z-20 inline-flex min-h-[44px] -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold text-ink shadow-[var(--shadow-soft)] transition-colors hover:bg-surface-hover whitespace-nowrap cursor-pointer"
                 >
-                  <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+                  <ArrowDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>New messages</span>
                 </button>
               )}
 
-              <AddaDeiLogo variant="badge" className="h-8 w-8 shrink-0" />
+              {phase === 'active' && partnerTyping && <TypingIndicator />}
 
-              <div className="min-w-0">
-                {phase === 'active' || phase === 'ended' ? (
-                  <>
-                    <h1 className="m-0 truncate font-display text-base font-bold leading-tight text-ink">
-                      {phase === 'ended' ? 'Chat ended' : 'Stranger'}
-                    </h1>
-                    {partnerCountry && (
-                      <p className="m-0 truncate text-xs leading-tight text-muted">
-                        <span aria-hidden="true" className="mr-1">
-                          {partnerCountry.flag}
-                        </span>
-                        {partnerCountry.name}
-                      </p>
-                    )}
-                  </>
-                ) : (
-                  <h1 className="m-0 truncate font-display text-base font-bold text-ink">
-                    Adda Dei
-                  </h1>
-                )}
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              {phase === 'active' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleOpenReport}
-                    aria-label="Report stranger"
-                    title="Report stranger"
-                    className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-canvas text-muted transition-colors hover:bg-terracotta-soft hover:text-terracotta-text sm:inline-flex cursor-pointer"
-                  >
-                    <Flag className="h-4 w-4" aria-hidden="true" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleNextTap}
-                    aria-live="polite"
-                    className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:px-3.5 ${
-                      confirmNextArmed
-                        ? 'bg-[var(--terracotta-solid)] text-[#FFFDF8] hover:bg-terracotta-hover'
-                        : 'border border-line bg-canvas text-ink hover:bg-canvas-subtle'
-                    }`}
-                  >
-                    <SkipForward className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>{confirmNextArmed ? 'Confirm?' : 'Next'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setLeaveSheetOpen(true)}
-                    aria-label="Leave chat"
-                    className="inline-flex h-11 min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 text-sm font-semibold text-terracotta-text transition-colors hover:bg-terracotta-soft whitespace-nowrap shrink-0 cursor-pointer sm:px-3.5"
-                  >
-                    <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span className="hidden sm:inline">Leave</span>
-                  </button>
-                </>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                aria-label="Open safety and settings menu"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-canvas text-ink transition-colors hover:bg-canvas-subtle lg:hidden cursor-pointer"
-              >
-                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-              </button>
-
-              {phase !== 'active' && (
-                <Link
-                  to="/"
-                  className="hidden min-h-[44px] items-center rounded-xl border border-line bg-canvas px-4 py-2 text-sm font-semibold text-ink transition-colors hover:bg-canvas-subtle whitespace-nowrap lg:inline-flex"
-                >
-                  Back to home
-                </Link>
-              )}
-            </div>
-          </header>
-
-          {/* Subtle status banners for reconnect / partner disconnect / errors */}
-          {reconnecting && (phase === 'active' || phase === 'waiting') && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="shrink-0 border-b border-line bg-canvas-subtle px-4 py-2 text-center text-sm font-medium text-ink"
-            >
-              Connection dropped — reconnecting…
-            </div>
-          )}
-
-          {resuming && phase === 'active' && !reconnecting && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="shrink-0 border-b border-line bg-canvas-subtle px-4 py-2 text-center text-sm font-medium text-muted"
-            >
-              Restoring your chat…
-            </div>
-          )}
-
-          {phase === 'active' && !partnerConnected && !reconnecting && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="shrink-0 border-b border-line bg-terracotta-soft px-4 py-2 text-center text-sm font-medium text-terracotta-text"
-            >
-              {partnerWaitingCopy}
-            </div>
-          )}
-
-          {warningBanner && (phase === 'active' || phase === 'ended') && (
-            <div
-              role="alert"
-              className="flex shrink-0 items-center justify-between gap-3 border-b border-marigold/60 bg-canvas-subtle px-4 py-2 text-sm font-medium text-ink"
-            >
-              <span className="min-w-0 flex-1 text-center">{warningBanner}</span>
-              <button
-                type="button"
-                onClick={() => setWarningBanner(null)}
-                aria-label="Dismiss warning"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          )}
-
-          {maskedHint && phase === 'active' && !errorBanner && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-canvas-subtle px-4 py-1.5 text-xs font-medium text-muted sm:text-sm"
-            >
-              <span className="min-w-0 flex-1 text-center">
-                Contact details or links were replaced with ***.
-              </span>
-              <button
-                type="button"
-                onClick={clearMaskedHint}
-                aria-label="Dismiss notice"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          )}
-
-          {errorBanner && (phase === 'active' || phase === 'ended') && (
-            <div
-              role="alert"
-              className="shrink-0 border-b border-terracotta/30 bg-terracotta-soft px-4 py-2 text-center text-sm font-medium text-terracotta-text"
-            >
-              {errorBanner}
-            </div>
-          )}
-
-          <main id="main-content" className="relative flex min-h-0 flex-1 flex-col">
-            {phase === 'gate' && (
-              <EntryGate
-                region={region}
-                ageConfirmed={ageConfirmed}
-                rulesAccepted={rulesAccepted}
-                detectedCountry={detectedCountry}
-                countryChecked={countryChecked}
-                submitting={submittingGate}
-                turnstileSiteKey={turnstileSiteKey}
-                turnstileToken={turnstileToken}
-                turnstileResetKey={turnstileResetKey}
-                notice={gateNotice}
-                error={errorBanner}
-                onRegionChange={setRegion}
-                onAgeChange={setAgeConfirmed}
-                onRulesChange={setRulesAccepted}
-                onTurnstileVerify={(token) => {
-                  turnstileTokenRef.current = token;
-                  setTurnstileToken(token);
-                  setErrorBanner(null);
-                }}
-                onTurnstileExpire={() => {
-                  turnstileTokenRef.current = null;
-                  setTurnstileToken(null);
-                }}
-                onTurnstileError={() => {
-                  turnstileTokenRef.current = null;
-                  setTurnstileToken(null);
-                  setErrorBanner('Could not load the human check. Please reload and try again.');
-                }}
-                onSubmit={() => joinQueue(region)}
-              />
-            )}
-
-            {phase === 'waiting' && (
-              <WaitingScreen
-                region={region}
-                reconnecting={reconnecting}
-                notice={waitingNotice}
-                onCancel={handleCancelQueue}
-                onSwitchWorldwide={handleSwitchWorldwide}
-              />
-            )}
-
-            {(phase === 'active' || phase === 'ended') && (
-              <>
-                <div
-                  ref={scrollContainerRef}
-                  onScroll={handleScroll}
-                  className="min-h-0 flex-1 overflow-y-auto bg-canvas px-3 py-5 sm:px-5 sm:py-6"
-                >
-                  <div className="mx-auto flex max-w-2xl flex-col">
-                    {/* Match introduction banner */}
-                    <div className="mb-6 flex flex-col items-center border-b border-line pb-5 text-center">
-                      {!hasRestoredOnMountRef.current && (
-                        <ClinkingCups
-                          key={matchKey}
-                          mode="once"
-                          className="mb-2 h-14 w-24"
-                          label="Two tea cups clinked to start the chat"
-                        />
-                      )}
-                      <p className="m-0 text-sm font-semibold text-ink">
-                        {partnerCountry
-                          ? `You are chatting with someone from ${partnerCountry.flag} ${partnerCountry.name}.`
-                          : 'You are now chatting with a random stranger.'}
-                      </p>
-                      <p className="mt-1 m-0 text-sm text-muted">
-                        Say hello in Bangla, Banglish, or English. Messages disappear when you leave.
-                      </p>
-                    </div>
-
-                    {/* Message list */}
-                    <div
-                      role="log"
-                      aria-live="polite"
-                      aria-relevant="additions"
-                      aria-label="Chat messages"
-                      className="flex flex-col space-y-1.5"
-                    >
-                      {messages.map((msg, index) => {
-                        const nextMsg = messages[index + 1];
-                        const isLastInGroup =
-                          !nextMsg ||
-                          nextMsg.sender !== msg.sender ||
-                          nextMsg.sentAt - msg.sentAt > 120_000;
-                        const isLastMessage = index === messages.length - 1;
-                        const showSeen = msg.sender === 'me' && msg.id === latestSeenMessageId;
-                        const showTime = isLastInGroup || isLastMessage || showSeen;
-                        const topGap =
-                          index > 0 && messages[index - 1].sender !== msg.sender ? 'mt-3' : '';
-
-                        return (
-                          <div key={msg.id} className={topGap}>
-                            <MessageBubble
-                              message={msg}
-                              showSeen={showSeen}
-                              showTime={showTime}
-                              pickerOpen={openPickerMessageId === msg.id}
-                              openPickerBelow={index === 0}
-                              canReact={phase === 'active'}
-                              onTogglePicker={() =>
-                                setOpenPickerMessageId((prev) => (prev === msg.id ? null : msg.id))
-                              }
-                              onReact={(emoji) => handleReact(msg.id, emoji)}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Clear notice when the other person leaves */}
-                    {phase === 'ended' && (
-                      <div
-                        role="status"
-                        aria-live="polite"
-                        className="mt-8 flex flex-col items-center border-t border-line pt-6 text-center"
-                      >
-                        <p className="m-0 font-display text-lg font-bold text-ink">
-                          {endReason === 'moderator-ended'
-                            ? 'This chat was ended by a moderator.'
-                            : endReason === 'partner-timeout'
-                              ? 'The other person disconnected.'
-                              : 'The other person left the chat.'}
-                        </p>
-                        <p className="mt-1 m-0 max-w-[38ch] text-sm text-muted">
-                          This conversation has ended and is no longer held on the server.
-                        </p>
-                        <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => joinQueue(region)}
-                            className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-marigold px-5 py-2.5 text-sm font-semibold text-marigold-ink transition-colors hover:bg-marigold-hover whitespace-nowrap cursor-pointer"
-                          >
-                            Find someone new
-                          </button>
-                          <Link
-                            to="/"
-                            className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-line bg-surface px-5 py-2.5 text-sm font-semibold text-ink transition-colors hover:bg-surface-hover whitespace-nowrap"
-                          >
-                            Back to home
-                          </Link>
-                        </div>
-                        {canReportRecent && (
-                          <div className="mt-3 flex flex-wrap items-center justify-center gap-4">
-                            <button
-                              type="button"
-                              onClick={handleOpenReport}
-                              className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-semibold text-terracotta-text underline-offset-4 hover:underline cursor-pointer"
-                            >
-                              <Flag className="h-4 w-4 shrink-0" aria-hidden="true" />
-                              <span>Report</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleOpenBlock}
-                              className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-semibold text-muted underline-offset-4 hover:text-ink hover:underline cursor-pointer"
-                            >
-                              <Ban className="h-4 w-4 shrink-0" aria-hidden="true" />
-                              <span>Block</span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {showJumpToLatest && (
-                  <button
-                    type="button"
-                    onClick={() => scrollToBottom(true)}
-                    className="absolute bottom-20 left-1/2 z-20 inline-flex min-h-[44px] -translate-x-1/2 items-center gap-1.5 rounded-xl border border-line bg-surface px-4 py-2 text-sm font-semibold text-ink shadow-[var(--shadow-soft)] transition-colors hover:bg-surface-hover whitespace-nowrap cursor-pointer"
-                  >
-                    <ArrowDown className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>New messages</span>
-                  </button>
-                )}
-
+              {phase === 'active' ? (
                 <ChatComposer
                   value={draft}
-                  disabled={phase !== 'active' || reconnecting || resuming}
+                  disabled={reconnecting || resuming}
+                  confirmNextArmed={confirmNextArmed}
                   inlineHint={draftBlockedHint}
-                  placeholder={
-                    phase === 'ended'
-                      ? 'This chat has ended.'
-                      : reconnecting
-                        ? 'Reconnecting…'
-                        : 'Write a message…'
-                  }
+                  placeholder={reconnecting ? 'Reconnecting…' : 'Type a message'}
                   onChange={setDraft}
                   onSend={handleSendMessage}
+                  onNextTap={handleNextTap}
+                  onTypingChange={handleTypingChange}
                   onFocusInput={() => {
                     if (isNearBottomRef.current) {
                       window.requestAnimationFrame(() => scrollToBottom(false));
                     }
                   }}
                 />
-              </>
-            )}
-          </main>
-        </section>
-
-        {/* Desktop side panel */}
-        <aside
-          aria-label="Safety and settings panel"
-          className="hidden w-80 shrink-0 flex-col overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-[var(--shadow-soft)] lg:flex"
-        >
-          <SidePanelContent
-            canModerate={canModerate}
-            settings={settings}
-            notificationSupport={notificationSupport}
-            onOpenReport={handleOpenReport}
-            onOpenBlock={handleOpenBlock}
-            onToggleSound={handleToggleSound}
-            onToggleAlerts={handleToggleAlerts}
-          />
-        </aside>
+              ) : (
+                <div className="shrink-0 bg-canvas px-4 pt-2 pb-4">
+                  <button
+                    type="button"
+                    onClick={() => joinQueue(region)}
+                    className="inline-flex min-h-[52px] w-full items-center justify-center rounded-full bg-marigold px-6 py-3 text-base font-semibold text-marigold-ink transition-colors hover:bg-marigold-hover cursor-pointer"
+                  >
+                    Find someone new
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </main>
       </div>
 
       {/* Leave chat confirmation */}
@@ -1759,8 +1635,8 @@ export function ChatPage() {
         title="Block this person?"
       >
         <p className="m-0 text-[15px] leading-relaxed text-muted">
-          Blocking ends this chat immediately and prevents you from being matched with this person
-          again for 30 days.
+          Blocking ends this chat immediately and keeps you from being matched with this person
+          again while the block remains in server memory.
         </p>
         <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
           <button
@@ -1781,6 +1657,28 @@ export function ChatPage() {
           </button>
         </div>
       </BottomSheet>
+
+      {/* Save chat confirmation (browser-only localStorage) */}
+      <SaveChatConfirmSheet
+        open={saveConfirmOpen}
+        remainingToday={remainingSavesToday}
+        error={saveError}
+        onClose={() => {
+          setSaveConfirmOpen(false);
+          setSaveError(null);
+        }}
+        onConfirm={handleConfirmSaveChat}
+      />
+
+      {/* Saved chats list and read-only viewer */}
+      <SavedChatsSheet
+        open={savedChatsOpen}
+        chats={savedChats}
+        storageError={savedChatsError}
+        onClose={() => setSavedChatsOpen(false)}
+        onDelete={handleDeleteSavedChat}
+        onDeleteAll={handleDeleteAllSavedChats}
+      />
 
       {/* Report sheet */}
       <ReportSheet
@@ -1804,23 +1702,6 @@ export function ChatPage() {
         onLeave={() => exitChatTo('home')}
         onContinue={() => setAgeReminderOpen(false)}
       />
-
-      {/* Mobile bottom sheet for report/block, settings, and safety tips */}
-      <BottomSheet
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        title="Safety & settings"
-      >
-        <SidePanelContent
-          canModerate={canModerate}
-          settings={settings}
-          notificationSupport={notificationSupport}
-          onOpenReport={handleOpenReport}
-          onOpenBlock={handleOpenBlock}
-          onToggleSound={handleToggleSound}
-          onToggleAlerts={handleToggleAlerts}
-        />
-      </BottomSheet>
     </div>
   );
 }

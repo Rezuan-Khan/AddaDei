@@ -5,7 +5,6 @@ import { SiteFooter } from '@/src/components/SiteFooter';
 import { SiteHeader } from '@/src/components/SiteHeader';
 import {
   clearCachedBan,
-  getBrowserFingerprint,
   getOrCreateDeviceId,
   loadCachedBan,
   saveCachedBan,
@@ -57,15 +56,6 @@ export function BannedPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(() => loadCachedBan()?.appealSubmitted === true);
 
-  // Never index or serve ads on the ban page.
-  useEffect(() => {
-    const meta = document.createElement('meta');
-    meta.name = 'robots';
-    meta.content = 'noindex, nofollow';
-    document.head.appendChild(meta);
-    return () => meta.remove();
-  }, []);
-
   useEffect(() => {
     let active = true;
     fetch('/api/safety/ban-status', {
@@ -73,7 +63,6 @@ export function BannedPage() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         deviceId: getOrCreateDeviceId(),
-        fingerprint: getBrowserFingerprint(),
       }),
     })
       .then((res) => (res.ok ? res.json() : null))
@@ -146,7 +135,6 @@ export function BannedPage() {
         body: JSON.stringify({
           banId: trimmedId,
           deviceId: getOrCreateDeviceId(),
-          fingerprint: getBrowserFingerprint(),
           message: trimmedMsg,
           contactEmail: contactEmail.trim(),
         }),

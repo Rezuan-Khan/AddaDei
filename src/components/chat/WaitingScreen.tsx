@@ -34,16 +34,12 @@ export function WaitingScreen({
       />
       <h2
         aria-live="polite"
-        className="mt-5 m-0 font-display text-2xl font-bold tracking-tight text-balance text-ink sm:text-[28px]"
+        className="mt-5 m-0 font-display text-2xl font-bold tracking-tight text-balance text-ink sm:text-[26px]"
       >
-        {reconnecting ? 'Reconnecting to queue…' : 'Finding someone to chat with…'}
+        {reconnecting ? 'Reconnecting…' : 'Finding someone…'}
       </h2>
-      <p className="mt-2 m-0 text-[15px] text-muted">
+      <p className="mt-2 m-0 text-sm text-muted">
         {region === 'bd' ? 'Only Bangladesh' : 'Anyone worldwide'}
-        <span aria-hidden="true" className="mx-1.5 text-line-strong">
-          ·
-        </span>
-        Text-only
       </p>
 
       {notice && !reconnecting && (

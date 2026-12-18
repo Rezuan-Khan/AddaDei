@@ -46,7 +46,7 @@ export function FaqAccordion({ items }: FaqAccordionProps) {
               role="region"
               aria-labelledby={buttonId}
               hidden={!isOpen}
-              className="pb-5 pr-8 text-[15px] leading-relaxed text-muted sm:text-base"
+              className="pb-5 pr-8 text-base leading-relaxed text-muted"
             >
               <p className="m-0 max-w-[65ch]">{item.answer}</p>
             </div>

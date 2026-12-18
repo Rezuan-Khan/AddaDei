@@ -6,8 +6,7 @@ export interface WordList {
   updatedAt: number;
 }
 
-// Editable starter list covering English, Banglish, and Bangla script.
-// Admins can modify these lists from /admin in Phase 5.
+// Default word list covering English, Banglish, and Bangla script.
 export const DEFAULT_WORD_LIST: WordList = {
   severe: [
     // English severe profanity, sexual solicitation, and threats

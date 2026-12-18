@@ -1,35 +1,22 @@
 import crypto from 'node:crypto';
 
-let cachedSecret: string | null = null;
+// Constant in-code salt for SHA-256 hashing in server memory (no secrets or env vars required).
+const HASH_SALT = 'adda-dei-v1-public-salt-no-raw-ids';
 
-function getHmacSecret(): string {
-  if (cachedSecret) {
-    return cachedSecret;
-  }
-  const envSecret = process.env.HMAC_SECRET?.trim();
-  if (envSecret && envSecret.length >= 16) {
-    cachedSecret = envSecret;
-    return cachedSecret;
-  }
-  // Ephemeral fallback keeps hashing keyed even before HMAC_SECRET is configured in env.
-  cachedSecret = crypto.randomBytes(32).toString('hex');
-  return cachedSecret;
-}
-
-export function hmacHash(namespace: string, value: string): string {
+export function sha256Hash(namespace: string, value: string): string {
   return crypto
-    .createHmac('sha256', getHmacSecret())
-    .update(`${namespace}:${value}`)
+    .createHash('sha256')
+    .update(`${HASH_SALT}:${namespace}:${value}`)
     .digest('base64url');
 }
 
 export function hashDevicePair(hashA: string, hashB: string): string {
   const ordered = hashA < hashB ? `${hashA}|${hashB}` : `${hashB}|${hashA}`;
-  return hmacHash('pair', ordered);
+  return sha256Hash('pair', ordered);
 }
 
 export function hashTextKey(normalized: string): string {
-  return hmacHash('spam', normalized);
+  return sha256Hash('spam', normalized);
 }
 
 export function generateBanId(): string {

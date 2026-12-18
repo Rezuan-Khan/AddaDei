@@ -8,6 +8,7 @@ import {
   MAX_MESSAGE_LENGTH,
   MAX_REPORT_NOTE_LENGTH,
   MAX_ROOM_MESSAGES,
+  MIN_FIRST_MESSAGE_DELAY_MS,
   PAGEHIDE_GRACE_MS,
   RECENT_ROOM_REPORT_WINDOW_MS,
   RECONNECT_GRACE_MS,
@@ -30,15 +31,13 @@ import {
   matchesWordList,
   normalizeForSpamKey,
 } from '../shared/safety-filter.ts';
-import { hashTextKey, hmacHash } from './crypto-hash.ts';
+import { hashTextKey, sha256Hash } from './crypto-hash.ts';
 import { extractClientIp, resolveCountryFromRequest } from './geo.ts';
 import {
   toPublicBanInfo,
-  type BanRecord,
   type ReportMessageSnapshot,
   type SafetyStore,
 } from './safety-store.ts';
-import { isTurnstileEnabled, verifyTurnstileToken } from './turnstile.ts';
 
 type TypedIO = Server<ClientToServerEvents, ServerToClientEvents>;
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -56,19 +55,6 @@ interface StoredMessage {
   mildFlagged?: boolean;
 }
 
-export interface LiveSnapshot {
-  activeChats: number;
-  usersConnected: number;
-  usersWaiting: number;
-  avgLiveChatMinutes: number;
-  longestLiveChatMinutes: number;
-  longestQueueWaitSec: number;
-  peakConcurrentToday: number;
-  peakConcurrentTodayAt: number | null;
-  sparkline60m: Array<{ ts: number; chats: number }>;
-  updatedAt: number;
-}
-
 interface Room {
   id: string;
   tokenA: string;
@@ -84,7 +70,6 @@ interface RecentEndedRoom {
   roomId: string;
   partnerToken: string;
   partnerDeviceHash: string;
-  partnerFingerprintHash: string | null;
   partnerIpHash: string | null;
   messages: ReportMessageSnapshot[];
   reported: boolean;
@@ -95,16 +80,12 @@ interface Session {
   token: string;
   socketId: string | null;
   deviceHash: string;
-  fingerprintHash: string | null;
   ipHash: string | null;
   country: string | null;
   region: RegionPreference;
-  humanVerified: boolean;
   roomId: string | null;
   inQueue: boolean;
   queuedAt: number | null;
-  countedStart: boolean;
-  countedMatched: boolean;
   lastPartnerToken: string | null;
   avoidPartnerTokens: Set<string>;
   recentEndedRoom: RecentEndedRoom | null;
@@ -116,6 +97,7 @@ interface Session {
   eventTimestamps: number[];
   messageTimestampsShort: number[];
   messageTimestampsMinute: number[];
+  sentInCurrentRoom: boolean;
 }
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,80}$/;
@@ -126,6 +108,12 @@ const MSG_SHORT_WINDOW_MS = 5_000;
 const MAX_MSG_SHORT_WINDOW = 6;
 const MSG_MINUTE_WINDOW_MS = 60_000;
 const MAX_MSG_MINUTE_WINDOW = 30;
+const IP_EVENT_WINDOW_MS = 10_000;
+const MAX_IP_EVENTS_PER_WINDOW = 120;
+const IP_MSG_MINUTE_WINDOW_MS = 60_000;
+const MAX_IP_MSG_PER_MINUTE = 60;
+const IP_QUEUE_WINDOW_MS = 60_000;
+const MAX_IP_QUEUE_PER_MINUTE = 15;
 
 function generateToken(): string {
   return crypto.randomBytes(24).toString('base64url');
@@ -150,13 +138,6 @@ function sanitizeIdentity(raw: unknown, maxLen: number): string | null {
   return trimmed;
 }
 
-function clampInt(value: unknown, min: number, max: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return min;
-  }
-  return Math.max(min, Math.min(max, Math.round(value)));
-}
-
 export class ChatEngine {
   private readonly io: TypedIO;
   private readonly safety: SafetyStore;
@@ -164,23 +145,20 @@ export class ChatEngine {
   private readonly socketToToken = new Map<string, string>();
   private readonly rooms = new Map<string, Room>();
   private readonly queue: string[] = [];
-  private readonly liveSparkline = new Map<number, number>();
+  private readonly ipEvents = new Map<string, number[]>();
+  private readonly ipMessages = new Map<string, number[]>();
+  private readonly ipJoins = new Map<string, number[]>();
   private readonly sweepTimer: ReturnType<typeof setInterval>;
-  private readonly sampleTimer: ReturnType<typeof setInterval>;
 
   constructor(io: TypedIO, safety: SafetyStore) {
     this.io = io;
     this.safety = safety;
-    this.recordLiveSample();
     this.sweepTimer = setInterval(() => this.sweepIdleSessions(), 60_000);
     this.sweepTimer.unref();
-    this.sampleTimer = setInterval(() => this.recordLiveSample(), 60_000);
-    this.sampleTimer.unref();
   }
 
   public dispose(): void {
     clearInterval(this.sweepTimer);
-    clearInterval(this.sampleTimer);
     for (const session of this.sessions.values()) {
       if (session.disconnectTimer) {
         clearTimeout(session.disconnectTimer);
@@ -190,88 +168,14 @@ export class ChatEngine {
     this.socketToToken.clear();
     this.rooms.clear();
     this.queue.length = 0;
-    this.liveSparkline.clear();
-  }
-
-  // Strictly aggregate counts only — never returns room IDs, socket IDs, message text, or countries.
-  public getLiveSnapshot(now = Date.now()): LiveSnapshot {
-    const activeChats = this.rooms.size;
-    const usersConnected = this.io.sockets.sockets.size;
-    const usersWaiting = this.queue.length;
-
-    let totalAgeMs = 0;
-    let longestAgeMs = 0;
-    for (const room of this.rooms.values()) {
-      const age = Math.max(0, now - room.createdAt);
-      totalAgeMs += age;
-      if (age > longestAgeMs) {
-        longestAgeMs = age;
-      }
-    }
-    const avgLiveChatMinutes =
-      activeChats > 0 ? Math.round((totalAgeMs / activeChats / 60_000) * 10) / 10 : 0;
-    const longestLiveChatMinutes =
-      activeChats > 0 ? Math.round((longestAgeMs / 60_000) * 10) / 10 : 0;
-
-    let longestQueueWaitMs = 0;
-    for (const token of this.queue) {
-      const s = this.sessions.get(token);
-      if (s?.queuedAt !== null && s?.queuedAt !== undefined) {
-        const wait = Math.max(0, now - s.queuedAt);
-        if (wait > longestQueueWaitMs) {
-          longestQueueWaitMs = wait;
-        }
-      }
-    }
-    const longestQueueWaitSec = Math.round(longestQueueWaitMs / 1000);
-
-    const storedPeak = this.safety.getTodayPeakConcurrent(now);
-    const peakConcurrentToday = Math.max(storedPeak.count, activeChats);
-    const peakConcurrentTodayAt =
-      activeChats > storedPeak.count ? now : storedPeak.at;
-
-    this.recordLiveSample(now);
-    const currentMinute = Math.floor(now / 60_000) * 60_000;
-    const sparkline60m: Array<{ ts: number; chats: number }> = [];
-    for (let i = 59; i >= 0; i -= 1) {
-      const ts = currentMinute - i * 60_000;
-      const recorded = this.liveSparkline.get(ts) ?? 0;
-      sparkline60m.push({
-        ts,
-        chats: i === 0 ? Math.max(recorded, activeChats) : recorded,
-      });
-    }
-
-    return {
-      activeChats,
-      usersConnected,
-      usersWaiting,
-      avgLiveChatMinutes,
-      longestLiveChatMinutes,
-      longestQueueWaitSec,
-      peakConcurrentToday,
-      peakConcurrentTodayAt,
-      sparkline60m,
-      updatedAt: now,
-    };
-  }
-
-  private recordLiveSample(now = Date.now()): void {
-    const minuteTs = Math.floor(now / 60_000) * 60_000;
-    const current = this.rooms.size;
-    const prev = this.liveSparkline.get(minuteTs);
-    this.liveSparkline.set(minuteTs, prev === undefined ? current : Math.max(prev, current));
-    const cutoff = minuteTs - 65 * 60_000;
-    for (const ts of this.liveSparkline.keys()) {
-      if (ts < cutoff) {
-        this.liveSparkline.delete(ts);
-      }
-    }
+    this.ipEvents.clear();
+    this.ipMessages.clear();
+    this.ipJoins.clear();
   }
 
   public registerSocket(socket: TypedSocket): void {
     const rawIp = extractClientIp(socket.handshake.headers, socket.handshake.address);
-    const ipHash = rawIp ? hmacHash('ip', rawIp) : null;
+    const ipHash = rawIp ? sha256Hash('ip', rawIp) : null;
     const country = resolveCountryFromRequest(
       socket.handshake.headers,
       socket.handshake.address,
@@ -295,11 +199,8 @@ export class ChatEngine {
         return;
       }
 
-      const rawFp = sanitizeIdentity(payload.fingerprint, 300);
-      const fpHash = rawFp ? hmacHash('fp', rawFp) : session.fingerprintHash;
       const activeBan = this.safety.findActiveBan({
         deviceHash: session.deviceHash,
-        fingerprintHash: fpHash,
         ipHash: ipHash ?? session.ipHash,
       });
       if (activeBan) {
@@ -318,10 +219,6 @@ export class ChatEngine {
       }
 
       this.rebindSocket(session, socket, country, ipHash);
-      if (fpHash) {
-        session.fingerprintHash = fpHash;
-        this.safety.recordFingerprint(fpHash, session.deviceHash);
-      }
 
       const snapshot = this.buildSnapshot(session, room);
       ack?.({ ok: true, status: 'active', snapshot });
@@ -332,9 +229,14 @@ export class ChatEngine {
       }
     });
 
-    socket.on('queue:join', async (payload, ack) => {
+    socket.on('queue:join', (payload, ack) => {
       if (!isPlainObject(payload)) {
         ack?.({ ok: false, error: 'Invalid request.' });
+        return;
+      }
+      // Hidden honeypot check: bots filling hidden fields are turned away quietly.
+      if (typeof payload.honeypot === 'string' && payload.honeypot.trim().length > 0) {
+        ack?.({ ok: false, error: 'Could not join the queue. Please try again.' });
         return;
       }
       if (payload.ageConfirmed !== true || payload.rulesAccepted !== true) {
@@ -343,6 +245,11 @@ export class ChatEngine {
       }
       if (!isRegionPreference(payload.region)) {
         ack?.({ ok: false, error: 'Choose a valid region.' });
+        return;
+      }
+
+      if (ipHash && !this.allowIpWindow(this.ipJoins, ipHash, IP_QUEUE_WINDOW_MS, MAX_IP_QUEUE_PER_MINUTE)) {
+        ack?.({ ok: false, error: 'Too many requests from your connection. Please wait a moment.' });
         return;
       }
 
@@ -360,19 +267,12 @@ export class ChatEngine {
       }
 
       const rawDevice = sanitizeIdentity(payload.deviceId, 128);
-      const rawFp = sanitizeIdentity(payload.fingerprint, 300);
       const deviceHash = rawDevice
-        ? hmacHash('dev', rawDevice)
-        : session?.deviceHash ?? hmacHash('dev', generateToken());
-      const fpHash = rawFp ? hmacHash('fp', rawFp) : session?.fingerprintHash ?? null;
-
-      if (fpHash) {
-        this.safety.recordFingerprint(fpHash, deviceHash);
-      }
+        ? sha256Hash('dev', rawDevice)
+        : session?.deviceHash ?? sha256Hash('dev', generateToken());
 
       const activeBan = this.safety.findActiveBan({
         deviceHash,
-        fingerprintHash: fpHash,
         ipHash,
       });
       if (activeBan) {
@@ -383,11 +283,10 @@ export class ChatEngine {
       }
 
       if (!session) {
-        session = this.createSession(socket.id, deviceHash, fpHash, ipHash, country, payload.region);
+        session = this.createSession(socket.id, deviceHash, ipHash, country, payload.region);
       } else {
         this.rebindSocket(session, socket, country, ipHash);
         session.deviceHash = deviceHash;
-        session.fingerprintHash = fpHash;
         session.region = payload.region;
       }
 
@@ -396,34 +295,9 @@ export class ChatEngine {
         return;
       }
 
-      // Require Turnstile before entering the queue when configured (and not yet verified in this session).
-      if (isTurnstileEnabled() && !session.humanVerified) {
-        const tokenStr =
-          typeof payload.turnstileToken === 'string' ? payload.turnstileToken : undefined;
-        const verified = await verifyTurnstileToken(tokenStr, rawIp);
-        if (!socket.connected) {
-          return;
-        }
-        if (!verified.ok) {
-          this.safety.recordTurnstileFail();
-          ack?.({
-            ok: false,
-            requireTurnstile: true,
-            error: verified.error ?? 'Please complete the human check first.',
-          });
-          return;
-        }
-        session.humanVerified = true;
-      }
-
       session.recentEndedRoom = null;
       if (session.roomId) {
         this.endRoomFor(session, 'partner-left', true);
-      }
-
-      if (!session.countedStart) {
-        session.countedStart = true;
-        this.safety.recordStartChat(session.region);
       }
 
       this.enqueueSession(session);
@@ -460,7 +334,6 @@ export class ChatEngine {
       }
       const activeBan = this.safety.findActiveBan({
         deviceHash: session.deviceHash,
-        fingerprintHash: session.fingerprintHash,
         ipHash: session.ipHash,
       });
       if (activeBan) {
@@ -476,6 +349,12 @@ export class ChatEngine {
       }
       if (typeof payload.text !== 'string') {
         ack?.({ ok: false, error: 'Message must be text.' });
+        return;
+      }
+
+      // Minimum time before first message in a newly matched room helps slow automated scripts.
+      if (!session.sentInCurrentRoom && Date.now() - room.createdAt < MIN_FIRST_MESSAGE_DELAY_MS) {
+        ack?.({ ok: false, error: 'Wait a second before sending your first message.' });
         return;
       }
 
@@ -512,8 +391,7 @@ export class ChatEngine {
         return;
       }
 
-      // 1. Self-harm / suicide check: privately support the sender; never deliver or penalize as abuse.
-      // Save only this single message for 7-day safety review (no live chat transcript).
+      // 1. Self-harm / suicide check: privately support sender; never deliver or penalize as abuse.
       if (detectSelfHarm(rawText)) {
         this.safety.addFlaggedMessage({
           roomId: room.id,
@@ -521,13 +399,12 @@ export class ChatEngine {
           reason: 'self_harm',
           text: rawText,
         });
-        this.safety.recordSelfHarmPopup();
         socket.emit('safety:self-harm');
         ack?.({ ok: false, selfHarmSupport: true });
         return;
       }
 
-      // 2. Underage signal: flag only this single message for 7-day review and remind the sender.
+      // 2. Underage signal: flag single message temporarily in memory and remind sender.
       if (detectUnderage(rawText)) {
         this.safety.addFlaggedMessage({
           roomId: room.id,
@@ -535,7 +412,6 @@ export class ChatEngine {
           reason: 'underage',
           text: rawText,
         });
-        this.safety.recordAgeReminder();
         socket.emit('safety:age-reminder');
         ack?.({
           ok: false,
@@ -545,30 +421,11 @@ export class ChatEngine {
         return;
       }
 
-      // 3. Light bot scoring from numeric typing event count and paste size (never which keys).
-      if (isPlainObject(payload.metrics)) {
-        const typingEvents = clampInt(payload.metrics.typingEvents, 0, 10_000);
-        const pastedChars = clampInt(payload.metrics.pastedChars, 0, 10_000);
-        const draftDurationMs = clampInt(payload.metrics.draftDurationMs, 0, 300_000);
-
-        let delta = -0.25;
-        if (rawText.length >= 40 && (typingEvents === 0 || pastedChars >= rawText.length * 0.9) && draftDurationMs < 600) {
-          delta = 2;
-        } else if (rawText.length >= 120 && draftDurationMs < 800) {
-          delta = 2;
-        }
-        const scoreResult = this.safety.updateBotScore(session.deviceHash, delta);
-        if (scoreResult.requireTurnstile) {
-          session.humanVerified = false;
-        }
-      }
-
       const wordList = this.safety.getWordList();
       const normSpam = normalizeForSpamKey(rawText);
 
-      // 4. Severe / explicit word filter (Bangla, Banglish, English).
+      // 3. Severe / explicit word filter (Bangla, Banglish, English).
       if (matchesWordList(rawText, wordList.severe)) {
-        this.safety.recordAutoFiltered();
         this.safety.addFlaggedMessage({
           roomId: room.id,
           deviceHash: session.deviceHash,
@@ -580,7 +437,6 @@ export class ChatEngine {
           normSpam.length >= 4
             ? this.safety.recordFlaggedSpamCandidate({
                 deviceHash: session.deviceHash,
-                fingerprintHash: session.fingerprintHash,
                 ipHash: session.ipHash,
                 messageHash: hashTextKey(normSpam),
                 roomId: room.id,
@@ -598,11 +454,7 @@ export class ChatEngine {
           return;
         }
 
-        const outcome = this.safety.recordBlockedMessage(
-          session.deviceHash,
-          session.fingerprintHash,
-          session.ipHash,
-        );
+        const outcome = this.safety.recordBlockedMessage(session.deviceHash, session.ipHash);
         if (outcome.ban) {
           const pub = this.enforceBanOnSession(session, toPublicBanInfo(outcome.ban));
           ack?.({ ok: false, blocked: true, ban: pub });
@@ -622,10 +474,10 @@ export class ChatEngine {
         return;
       }
 
-      // 5. Mask phone numbers, links, emails, and social handles with ***.
+      // 4. Mask phone numbers, links, emails, and social handles with ***.
       const maskResult = maskContactInfo(rawText);
 
-      // 6. Mild word filter: allow delivery, mark message, and track safety score.
+      // 5. Mild word filter: allow delivery, mark message, and track safety warnings.
       const mildFlagged = matchesWordList(rawText, wordList.mild) !== null;
       if (mildFlagged) {
         const mildOutcome = this.safety.recordMildMessage(session.deviceHash);
@@ -636,15 +488,11 @@ export class ChatEngine {
         }
       }
 
-      // 7. Spam check: same flagged message sent to 5 distinct chats -> 1h, 1h, 6h, 12h cooldown.
+      // 6. Spam check: same flagged message sent to 5 distinct chats -> 1h, 1h, 6h, 12h cooldown.
       const isFlaggedForSpam = maskResult.masked || mildFlagged;
-      if (isFlaggedForSpam) {
-        this.safety.recordAutoFiltered();
-      }
       if (isFlaggedForSpam && normSpam.length >= 4) {
         const spamBan = this.safety.recordFlaggedSpamCandidate({
           deviceHash: session.deviceHash,
-          fingerprintHash: session.fingerprintHash,
           ipHash: session.ipHash,
           messageHash: hashTextKey(normSpam),
           roomId: room.id,
@@ -674,6 +522,7 @@ export class ChatEngine {
         mildFlagged: mildFlagged || undefined,
       };
 
+      session.sentInCurrentRoom = true;
       room.messages.push(stored);
       room.messageCount += 1;
       if (room.messages.length > MAX_ROOM_MESSAGES) {
@@ -788,7 +637,6 @@ export class ChatEngine {
       let targetRoomId: string | null = null;
       let partnerToken: string | null = null;
       let partnerDeviceHash: string | null = null;
-      let partnerFingerprintHash: string | null = null;
       let partnerIpHash: string | null = null;
       let snapshotMessages: ReportMessageSnapshot[] = [];
 
@@ -802,7 +650,6 @@ export class ChatEngine {
         targetRoomId = activeRoom.id;
         partnerToken = partner.token;
         partnerDeviceHash = partner.deviceHash;
-        partnerFingerprintHash = partner.fingerprintHash;
         partnerIpHash = partner.ipHash;
         snapshotMessages = activeRoom.messages.slice(-REPORT_CONTEXT_MESSAGES).map((m) => ({
           sender: m.sender === side ? 'reporter' : 'reported',
@@ -818,7 +665,6 @@ export class ChatEngine {
         targetRoomId = recent.roomId;
         partnerToken = recent.partnerToken;
         partnerDeviceHash = recent.partnerDeviceHash;
-        partnerFingerprintHash = recent.partnerFingerprintHash;
         partnerIpHash = recent.partnerIpHash;
         snapshotMessages = recent.messages;
         recent.reported = true;
@@ -841,7 +687,6 @@ export class ChatEngine {
         roomId: targetRoomId,
         reporterDeviceHash: session.deviceHash,
         reportedDeviceHash: partnerDeviceHash,
-        reportedFingerprintHash: partnerFingerprintHash,
         reportedIpHash: partnerIpHash,
         reason: payload.reason,
         note,
@@ -866,14 +711,9 @@ export class ChatEngine {
         }
       }
 
-      const requireTurnstile = isTurnstileEnabled() && !session.humanVerified;
-      ack?.({ ok: true, requireTurnstile: requireTurnstile || undefined });
-
-      // Automatically find a new person after reporting, unless Turnstile re-check is needed.
-      if (!requireTurnstile) {
-        this.enqueueSession(session);
-        this.tryMatch(session);
-      }
+      ack?.({ ok: true });
+      this.enqueueSession(session);
+      this.tryMatch(session);
     });
 
     socket.on('chat:block', (ack) => {
@@ -907,14 +747,13 @@ export class ChatEngine {
       ack?.({ ok: false, error: 'No active or recent chat to block.' });
     });
 
-    socket.on('chat:next', async (payload) => {
+    socket.on('chat:next', (payload) => {
       const session = this.getSessionForSocket(socket);
       if (!session || !this.allowEvent(session)) {
         return;
       }
       const activeBan = this.safety.findActiveBan({
         deviceHash: session.deviceHash,
-        fingerprintHash: session.fingerprintHash,
         ipHash: session.ipHash,
       });
       if (activeBan) {
@@ -923,28 +762,6 @@ export class ChatEngine {
       }
       if (isPlainObject(payload) && isRegionPreference(payload.region)) {
         session.region = payload.region;
-      }
-      if (isTurnstileEnabled() && !session.humanVerified) {
-        const tokenStr =
-          isPlainObject(payload) && typeof payload.turnstileToken === 'string'
-            ? payload.turnstileToken
-            : undefined;
-        const verified = await verifyTurnstileToken(tokenStr, rawIp);
-        if (!socket.connected) {
-          return;
-        }
-        if (!verified.ok) {
-          this.safety.recordTurnstileFail();
-          if (session.roomId) {
-            this.endRoomFor(session, 'partner-left', true);
-          }
-          socket.emit('chat:error', {
-            message: 'Please complete the quick human check before starting a new chat.',
-            requireTurnstile: true,
-          });
-          return;
-        }
-        session.humanVerified = true;
       }
 
       session.recentEndedRoom = null;
@@ -1006,71 +823,6 @@ export class ChatEngine {
     }
   }
 
-  // ---- Moderator actions (never expose live room lists or live chat messages) ----
-
-  public isRoomActive(roomId: string): boolean {
-    return this.rooms.has(roomId);
-  }
-
-  // Callers MUST verify safetyStore.isRoomFlagged(roomId) before invoking this method.
-  public endFlaggedRoom(roomId: string): boolean {
-    const room = this.rooms.get(roomId);
-    if (!room) {
-      return false;
-    }
-    const sessionA = this.sessions.get(room.tokenA) ?? null;
-    const sessionB = this.sessions.get(room.tokenB) ?? null;
-    const durationMs = Date.now() - room.createdAt;
-
-    room.messages.length = 0;
-    this.rooms.delete(room.id);
-    this.safety.recordChatEnded(durationMs, room.messageCount);
-    this.recordLiveSample();
-
-    for (const s of [sessionA, sessionB]) {
-      if (!s) continue;
-      s.roomId = null;
-      s.recentEndedRoom = null;
-      if (s.disconnectTimer) {
-        clearTimeout(s.disconnectTimer);
-        s.disconnectTimer = null;
-      }
-      s.graceEndsAt = null;
-      if (s.socketId) {
-        this.io.to(s.socketId).emit('chat:ended', {
-          reason: 'moderator-ended',
-          canReportRecent: false,
-        });
-      }
-    }
-    return true;
-  }
-
-  public warnDevice(deviceHash: string, message: string): number {
-    let notified = 0;
-    for (const session of this.sessions.values()) {
-      if (session.deviceHash === deviceHash && session.socketId) {
-        this.io.to(session.socketId).emit('safety:warning', { message });
-        notified += 1;
-      }
-    }
-    return notified;
-  }
-
-  public enforceBanByDevice(ban: BanRecord): number {
-    const pub = toPublicBanInfo(ban);
-    let affected = 0;
-    for (const session of this.sessions.values()) {
-      const matchesDevice = session.deviceHash === ban.deviceHash;
-      const matchesFp = Boolean(ban.fingerprintHash && session.fingerprintHash === ban.fingerprintHash);
-      if (matchesDevice || matchesFp) {
-        this.enforceBanOnSession(session, pub);
-        affected += 1;
-      }
-    }
-    return affected;
-  }
-
   private enforceBanOnSession(session: Session, pub: BanInfo): BanInfo {
     this.removeFromQueue(session);
     if (session.roomId) {
@@ -1085,7 +837,6 @@ export class ChatEngine {
   private createSession(
     socketId: string,
     deviceHash: string,
-    fingerprintHash: string | null,
     ipHash: string | null,
     country: string | null,
     region: RegionPreference,
@@ -1096,16 +847,12 @@ export class ChatEngine {
       token,
       socketId,
       deviceHash,
-      fingerprintHash,
       ipHash,
       country,
       region,
-      humanVerified: !isTurnstileEnabled(),
       roomId: null,
       inQueue: false,
       queuedAt: null,
-      countedStart: false,
-      countedMatched: false,
       lastPartnerToken: null,
       avoidPartnerTokens: new Set<string>(),
       recentEndedRoom: null,
@@ -1117,6 +864,7 @@ export class ChatEngine {
       eventTimestamps: [],
       messageTimestampsShort: [],
       messageTimestampsMinute: [],
+      sentInCurrentRoom: false,
     };
     this.sessions.set(token, session);
     this.socketToToken.set(socketId, token);
@@ -1168,9 +916,36 @@ export class ChatEngine {
     return this.sessions.get(token) ?? null;
   }
 
+  private allowIpWindow(
+    map: Map<string, number[]>,
+    key: string,
+    windowMs: number,
+    maxCount: number,
+  ): boolean {
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const list = map.get(key) ?? [];
+    while (list.length > 0 && list[0] < cutoff) {
+      list.shift();
+    }
+    if (list.length >= maxCount) {
+      map.set(key, list);
+      return false;
+    }
+    list.push(now);
+    map.set(key, list);
+    return true;
+  }
+
   private allowEvent(session: Session): boolean {
     const now = Date.now();
     session.lastActiveAt = now;
+    if (
+      session.ipHash &&
+      !this.allowIpWindow(this.ipEvents, session.ipHash, IP_EVENT_WINDOW_MS, MAX_IP_EVENTS_PER_WINDOW)
+    ) {
+      return false;
+    }
     const cutoff = now - EVENT_WINDOW_MS;
     while (session.eventTimestamps.length > 0 && session.eventTimestamps[0] < cutoff) {
       session.eventTimestamps.shift();
@@ -1184,6 +959,13 @@ export class ChatEngine {
 
   private allowMessage(session: Session): { ok: boolean; error?: string } {
     const now = Date.now();
+    if (
+      session.ipHash &&
+      !this.allowIpWindow(this.ipMessages, session.ipHash, IP_MSG_MINUTE_WINDOW_MS, MAX_IP_MSG_PER_MINUTE)
+    ) {
+      return { ok: false, error: 'Too many messages from your connection. Slow down a little.' };
+    }
+
     const shortCutoff = now - MSG_SHORT_WINDOW_MS;
     while (session.messageTimestampsShort.length > 0 && session.messageTimestampsShort[0] < shortCutoff) {
       session.messageTimestampsShort.shift();
@@ -1211,7 +993,6 @@ export class ChatEngine {
       session.inQueue = true;
       session.queuedAt = now;
       this.queue.push(session.token);
-      this.safety.recordQueueJoin();
     }
     if (session.socketId) {
       this.io.to(session.socketId).emit('queue:waiting', {
@@ -1246,7 +1027,6 @@ export class ChatEngine {
     if (this.safety.isBlocked(a.deviceHash, b.deviceHash)) {
       return false;
     }
-    // Users with many reports or blocked messages are matched only with each other for a while.
     if (this.safety.isRestricted(a.deviceHash) !== this.safety.isRestricted(b.deviceHash)) {
       return false;
     }
@@ -1286,11 +1066,6 @@ export class ChatEngine {
     }
 
     const now = Date.now();
-    const waitA = session.queuedAt !== null ? Math.max(0, now - session.queuedAt) : 0;
-    const waitB = partner.queuedAt !== null ? Math.max(0, now - partner.queuedAt) : 0;
-    const countFunnelA = !session.countedMatched;
-    const countFunnelB = !partner.countedMatched;
-
     this.removeFromQueue(session);
     this.removeFromQueue(partner);
 
@@ -1306,14 +1081,10 @@ export class ChatEngine {
     };
 
     this.rooms.set(room.id, room);
-    session.countedMatched = true;
-    partner.countedMatched = true;
-    this.safety.recordMatchedUser(waitA, countFunnelA);
-    this.safety.recordMatchedUser(waitB, countFunnelB);
-    this.safety.recordMatch(this.rooms.size);
-    this.recordLiveSample(now);
     session.roomId = room.id;
     partner.roomId = room.id;
+    session.sentInCurrentRoom = false;
+    partner.sentInCurrentRoom = false;
     session.lastPartnerToken = partner.token;
     partner.lastPartnerToken = session.token;
     session.recentEndedRoom = null;
@@ -1445,7 +1216,6 @@ export class ChatEngine {
         roomId: room.id,
         partnerToken: initiator.token,
         partnerDeviceHash: initiator.deviceHash,
-        partnerFingerprintHash: initiator.fingerprintHash,
         partnerIpHash: initiator.ipHash,
         messages: room.messages.slice(-REPORT_CONTEXT_MESSAGES).map((m) => ({
           sender: m.sender === partnerSide ? 'reporter' : 'reported',
@@ -1460,11 +1230,8 @@ export class ChatEngine {
     }
 
     // Drop room and all live in-memory messages immediately.
-    const durationMs = Date.now() - room.createdAt;
     room.messages.length = 0;
     this.rooms.delete(room.id);
-    this.safety.recordChatEnded(durationMs, room.messageCount);
-    this.recordLiveSample();
 
     if (partner) {
       partner.roomId = null;
@@ -1534,6 +1301,18 @@ export class ChatEngine {
     session.disconnectTimer.unref();
   }
 
+  private sweepWindowMap(map: Map<string, number[]>, windowMs: number, now: number): void {
+    const cutoff = now - windowMs;
+    for (const [key, list] of map) {
+      while (list.length > 0 && list[0] < cutoff) {
+        list.shift();
+      }
+      if (list.length === 0) {
+        map.delete(key);
+      }
+    }
+  }
+
   private sweepIdleSessions(): void {
     const now = Date.now();
     const cutoff = now - SESSION_IDLE_TTL_MS;
@@ -1545,5 +1324,8 @@ export class ChatEngine {
         this.sessions.delete(token);
       }
     }
+    this.sweepWindowMap(this.ipEvents, IP_EVENT_WINDOW_MS, now);
+    this.sweepWindowMap(this.ipMessages, IP_MSG_MINUTE_WINDOW_MS, now);
+    this.sweepWindowMap(this.ipJoins, IP_QUEUE_WINDOW_MS, now);
   }
 }

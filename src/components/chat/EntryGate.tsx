@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react';
 import { ArrowRight, Check } from 'lucide-react';
 import type { RegionPreference } from '@/shared/chat-types';
 import { AddaDeiLogo } from '@/src/components/AddaDeiLogo';
-import { TurnstileWidget } from '@/src/components/chat/TurnstileWidget';
 import { Link } from '@/src/lib/router';
 
 interface EntryGateProps {
@@ -12,18 +11,12 @@ interface EntryGateProps {
   detectedCountry: string | null;
   countryChecked: boolean;
   submitting: boolean;
-  turnstileSiteKey: string | null;
-  turnstileToken: string | null;
-  turnstileResetKey: number;
   notice: string | null;
   error: string | null;
   onRegionChange: (region: RegionPreference) => void;
   onAgeChange: (checked: boolean) => void;
   onRulesChange: (checked: boolean) => void;
-  onTurnstileVerify: (token: string) => void;
-  onTurnstileExpire: () => void;
-  onTurnstileError: () => void;
-  onSubmit: () => void;
+  onSubmit: (honeypot: string) => void;
 }
 
 const REGION_OPTIONS: Array<{ value: RegionPreference; label: string; detail: string }> = [
@@ -46,20 +39,15 @@ export function EntryGate({
   detectedCountry,
   countryChecked,
   submitting,
-  turnstileSiteKey,
-  turnstileToken,
-  turnstileResetKey,
   notice,
   error,
   onRegionChange,
   onAgeChange,
   onRulesChange,
-  onTurnstileVerify,
-  onTurnstileExpire,
-  onTurnstileError,
   onSubmit,
 }: EntryGateProps) {
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [honeypot, setHoneypot] = useState('');
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -67,12 +55,8 @@ export function EntryGate({
       setValidationError('Please confirm that you are 18+ and agree to the community rules.');
       return;
     }
-    if (turnstileSiteKey && !turnstileToken) {
-      setValidationError('Please complete the quick human check before starting.');
-      return;
-    }
     setValidationError(null);
-    onSubmit();
+    onSubmit(honeypot);
   };
 
   const showCountryHint = region === 'bd' && countryChecked && detectedCountry !== 'BD';
@@ -103,6 +87,20 @@ export function EntryGate({
             {notice}
           </div>
         )}
+
+        {/* Hidden honeypot input to catch automated form-filling bots */}
+        <div className="sr-only" aria-hidden="true">
+          <label htmlFor="entry-website">Leave this field blank</label>
+          <input
+            id="entry-website"
+            name="website"
+            type="text"
+            tabIndex={-1}
+            autoComplete="off"
+            value={honeypot}
+            onChange={(e) => setHoneypot(e.target.value)}
+          />
+        </div>
 
         <fieldset className="m-0 border-0 p-0">
           <legend className="mb-2.5 block font-display text-sm font-bold text-ink">
@@ -149,12 +147,7 @@ export function EntryGate({
                 checked={ageConfirmed}
                 onChange={(e) => {
                   onAgeChange(e.target.checked);
-                  if (
-                    validationError &&
-                    e.target.checked &&
-                    rulesAccepted &&
-                    (!turnstileSiteKey || turnstileToken)
-                  ) {
+                  if (validationError && e.target.checked && rulesAccepted) {
                     setValidationError(null);
                   }
                 }}
@@ -181,12 +174,7 @@ export function EntryGate({
                 checked={rulesAccepted}
                 onChange={(e) => {
                   onRulesChange(e.target.checked);
-                  if (
-                    validationError &&
-                    ageConfirmed &&
-                    e.target.checked &&
-                    (!turnstileSiteKey || turnstileToken)
-                  ) {
+                  if (validationError && ageConfirmed && e.target.checked) {
                     setValidationError(null);
                   }
                 }}
@@ -216,21 +204,6 @@ export function EntryGate({
             </span>
           </label>
         </div>
-
-        {turnstileSiteKey && (
-          <div className="pt-1">
-            <TurnstileWidget
-              siteKey={turnstileSiteKey}
-              resetKey={turnstileResetKey}
-              onVerify={(token) => {
-                setValidationError(null);
-                onTurnstileVerify(token);
-              }}
-              onExpire={onTurnstileExpire}
-              onError={onTurnstileError}
-            />
-          </div>
-        )}
 
         {combinedError && (
           <p

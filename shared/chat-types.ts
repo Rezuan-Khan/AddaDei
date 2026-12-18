@@ -26,15 +26,13 @@ export const REPORT_CONTEXT_MESSAGES = 50;
 export const RECONNECT_GRACE_MS = 120_000;
 export const PAGEHIDE_GRACE_MS = 10_000;
 export const RECENT_ROOM_REPORT_WINDOW_MS = 60_000;
+export const MIN_FIRST_MESSAGE_DELAY_MS = 600;
 
 export const RETENTION_MS = {
   reports: 90 * 24 * 60 * 60 * 1000,
   flaggedMessages: 7 * 24 * 60 * 60 * 1000,
   blocks: 30 * 24 * 60 * 60 * 1000,
-  fingerprints: 7 * 24 * 60 * 60 * 1000,
   sessions: 60 * 60 * 1000,
-  hourlyTotals: 30 * 24 * 60 * 60 * 1000,
-  totals: 400 * 24 * 60 * 60 * 1000,
   safetyRecords: 30 * 24 * 60 * 60 * 1000,
   spamTrackers: 24 * 60 * 60 * 1000,
 } as const;
@@ -64,7 +62,7 @@ export interface ChatMessage {
   mildFlagged?: boolean;
 }
 
-export type ChatEndReason = 'partner-left' | 'partner-timeout' | 'moderator-ended';
+export type ChatEndReason = 'partner-left' | 'partner-timeout';
 
 export interface BanInfo {
   banId: string;
@@ -89,89 +87,6 @@ export interface WordEntry {
 
 export type FlaggedReason = 'underage' | 'self_harm' | 'spam' | 'severe_word';
 export type SubmissionType = 'feedback' | 'support' | 'feature_request';
-export type SubmissionStatus = 'open' | 'done';
-
-export interface AdminNote {
-  id: string;
-  author: string;
-  text: string;
-  createdAt: number;
-}
-
-export type BrowserCategory =
-  | 'chrome'
-  | 'safari'
-  | 'firefox'
-  | 'edge'
-  | 'opera'
-  | 'samsung'
-  | 'other';
-
-export interface TrafficSources {
-  direct: number;
-  google: number;
-  facebook: number;
-  other: number;
-}
-
-export interface ChatLengthBuckets {
-  under1m: number;
-  oneTo5m: number;
-  fiveTo15m: number;
-  over15m: number;
-}
-
-export interface DailyStats {
-  date: string;
-  visitors: number;
-  newVisitors: number;
-  returningVisitors: number;
-  startChatClicks: number;
-  matchedUsers: number;
-  queueJoins: number;
-  queueMatched: number;
-  totalWaitMs: number;
-  waitSamples: number;
-  matches: number;
-  endedChats: number;
-  totalChatDurationSec: number;
-  totalMessages: number;
-  shortChats30s: number;
-  lengthBuckets: ChatLengthBuckets;
-  peakConcurrentChats: number;
-  peakConcurrentAt: number | null;
-  hourChats: number[];
-  devices: { mobile: number; tablet: number; desktop: number };
-  browsers: Record<BrowserCategory, number>;
-  sources: TrafficSources;
-  countries: Record<string, number>;
-  regionModes: { worldwide: number; bd: number };
-  reports: number;
-  reportsByReason: Record<ReportReason, number>;
-  bans: number;
-  blocks: number;
-  autoFiltered: number;
-  selfHarmPopups: number;
-  ageReminders: number;
-  turnstileFails: number;
-  feedbackRatings: [number, number, number, number, number];
-  expiresAt: number;
-}
-
-export interface HourlyStats {
-  hour: string;
-  chatsStarted: number;
-  chatsEnded: number;
-  visitors: number;
-  peakConcurrentChats: number;
-  reports: number;
-  bans: number;
-  turnstileFails: number;
-  expiresAt: number;
-}
-
-export type VolumeRange = '1h' | '24h' | '3d' | '7d' | '30d';
-export type AnalyticsRange = 'today' | 'yesterday' | '7d' | '30d' | '90d' | '400d';
 
 export interface DraftMetrics {
   typingEvents: number;
@@ -193,8 +108,7 @@ export interface SessionSnapshot {
 export interface QueueJoinPayload {
   sessionToken?: string;
   deviceId?: string;
-  fingerprint?: string;
-  turnstileToken?: string;
+  honeypot?: string;
   region: RegionPreference;
   ageConfirmed: boolean;
   rulesAccepted: boolean;
@@ -207,7 +121,6 @@ export interface QueueUpdateRegionPayload {
 export interface SessionResumePayload {
   sessionToken: string;
   deviceId?: string;
-  fingerprint?: string;
 }
 
 export interface ChatSendPayload {
@@ -244,7 +157,6 @@ export interface ChatSendAck {
 
 export interface ChatReportAck {
   ok: boolean;
-  requireTurnstile?: boolean;
   error?: string;
 }
 
@@ -258,7 +170,6 @@ export interface QueueJoinAck {
   sessionToken?: string;
   countryCode?: string | null;
   ban?: BanInfo;
-  requireTurnstile?: boolean;
   error?: string;
 }
 
@@ -284,7 +195,7 @@ export interface ServerToClientEvents {
   'chat:seen': (payload: { upToMessageId: string }) => void;
   'partner:status': (payload: { connected: boolean; graceMs?: number }) => void;
   'chat:ended': (payload: { reason: ChatEndReason; canReportRecent?: boolean }) => void;
-  'chat:error': (payload: { message: string; requireTurnstile?: boolean }) => void;
+  'chat:error': (payload: { message: string }) => void;
   'safety:warning': (payload: { message: string }) => void;
   'safety:age-reminder': () => void;
   'safety:self-harm': () => void;
@@ -302,7 +213,7 @@ export interface ClientToServerEvents {
   'chat:seen': (payload: ChatSeenPayload) => void;
   'chat:report': (payload: ChatReportPayload, ack?: (res: ChatReportAck) => void) => void;
   'chat:block': (ack?: (res: ChatBlockAck) => void) => void;
-  'chat:next': (payload?: { region?: RegionPreference; turnstileToken?: string }) => void;
+  'chat:next': (payload?: { region?: RegionPreference }) => void;
   'chat:leave': () => void;
 }
 

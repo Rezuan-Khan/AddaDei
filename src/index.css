@@ -348,9 +348,92 @@
   animation: adda-sheet-up 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Home page gentle fade-in and slow steam drift */
+@keyframes adda-hero-fade-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes adda-steam-drift {
+  0%, 100% {
+    opacity: 0.42;
+    transform: translate3d(0, 2.5px, 0);
+  }
+  50% {
+    opacity: 0.85;
+    transform: translate3d(0, -3.5px, 0);
+  }
+}
+
+.adda-hero-fade {
+  animation: adda-hero-fade-in 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.adda-steam-line-1 {
+  animation: adda-steam-drift 4.4s ease-in-out infinite;
+}
+
+.adda-steam-line-2 {
+  animation: adda-steam-drift 5.2s ease-in-out 0.9s infinite;
+}
+
+.adda-steam-line-3 {
+  animation: adda-steam-drift 4.8s ease-in-out 1.7s infinite;
+}
+
+/* Subtle three-dot typing indicator */
+@keyframes adda-typing-bounce {
+  0%, 60%, 100% {
+    opacity: 0.4;
+    transform: translate3d(0, 0, 0);
+  }
+  30% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+.adda-typing-dot-1 {
+  animation: adda-typing-bounce 1.2s ease-in-out infinite;
+}
+
+.adda-typing-dot-2 {
+  animation: adda-typing-bounce 1.2s ease-in-out 0.16s infinite;
+}
+
+.adda-typing-dot-3 {
+  animation: adda-typing-bounce 1.2s ease-in-out 0.32s infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .adda-sheet-enter {
-    animation: none;
+  .adda-sheet-enter,
+  .adda-hero-fade,
+  .adda-steam-line-1,
+  .adda-steam-line-2,
+  .adda-steam-line-3,
+  .adda-typing-dot-1,
+  .adda-typing-dot-2,
+  .adda-typing-dot-3 {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  .adda-hero-fade {
+    opacity: 1;
+  }
+
+  .adda-steam-line {
+    opacity: 0.7;
+  }
+
+  .adda-typing-dot {
+    opacity: 0.75;
   }
 }
 

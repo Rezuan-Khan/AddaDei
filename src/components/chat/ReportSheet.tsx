@@ -50,8 +50,8 @@ export function ReportSheet({
     <BottomSheet open={open} onClose={onClose} title="Report this chat">
       <form onSubmit={handleSubmit} className="space-y-4">
         <p className="m-0 text-sm leading-relaxed text-muted">
-          Reporting ends this chat, saves only the last 50 messages for human review (deleted
-          after 90 days), and connects you with someone new.
+          Reporting ends this chat, logs only the last 50 messages for review, and connects you
+          with someone new.
         </p>
 
         <fieldset className="m-0 border-0 p-0">

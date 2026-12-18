@@ -5,26 +5,32 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { SendHorizontal } from 'lucide-react';
+import { ArrowUp } from 'lucide-react';
 import { MAX_MESSAGE_LENGTH, type DraftMetrics } from '@/shared/chat-types';
 
 interface ChatComposerProps {
   value: string;
   disabled: boolean;
+  confirmNextArmed: boolean;
   placeholder?: string;
   inlineHint?: string | null;
   onChange: (value: string) => void;
   onSend: (metrics: DraftMetrics) => void;
+  onNextTap: () => void;
+  onTypingChange?: (isTyping: boolean) => void;
   onFocusInput?: () => void;
 }
 
 export function ChatComposer({
   value,
   disabled,
-  placeholder = 'Write a message…',
+  confirmNextArmed,
+  placeholder = 'Type a message',
   inlineHint = null,
   onChange,
   onSend,
+  onNextTap,
+  onTypingChange,
   onFocusInput,
 }: ChatComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -32,6 +38,28 @@ export function ChatComposer({
   const typingEventsRef = useRef(0);
   const pastedCharsRef = useRef(0);
   const draftStartedAtRef = useRef<number | null>(null);
+  const typingActiveRef = useRef(false);
+  const typingStopTimerRef = useRef<number | null>(null);
+
+  const emitTyping = (next: boolean) => {
+    if (typingActiveRef.current === next) {
+      return;
+    }
+    typingActiveRef.current = next;
+    onTypingChange?.(next);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (typingStopTimerRef.current !== null) {
+        window.clearTimeout(typingStopTimerRef.current);
+      }
+      if (typingActiveRef.current) {
+        typingActiveRef.current = false;
+        onTypingChange?.(false);
+      }
+    };
+  }, [onTypingChange]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -39,7 +67,7 @@ export function ChatComposer({
       return;
     }
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
   }, [value]);
 
   useEffect(() => {
@@ -47,7 +75,13 @@ export function ChatComposer({
       typingEventsRef.current = 0;
       pastedCharsRef.current = 0;
       draftStartedAtRef.current = null;
+      if (typingStopTimerRef.current !== null) {
+        window.clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+      emitTyping(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
   const flushMetrics = (): DraftMetrics => {
@@ -69,7 +103,16 @@ export function ChatComposer({
     if (disabled || value.trim().length === 0 || Boolean(inlineHint)) {
       return;
     }
+    if (typingStopTimerRef.current !== null) {
+      window.clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+    emitTyping(false);
     onSend(flushMetrics());
+    // Keep the keyboard open on mobile and focus ready for the next line.
+    window.requestAnimationFrame(() => {
+      textareaRef.current?.focus({ preventScroll: true });
+    });
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -95,6 +138,23 @@ export function ChatComposer({
     }
     typingEventsRef.current = Math.min(10_000, typingEventsRef.current + 1);
     onChange(next);
+
+    if (next.trim().length > 0 && !disabled) {
+      emitTyping(true);
+      if (typingStopTimerRef.current !== null) {
+        window.clearTimeout(typingStopTimerRef.current);
+      }
+      typingStopTimerRef.current = window.setTimeout(() => {
+        typingStopTimerRef.current = null;
+        emitTyping(false);
+      }, 2200);
+    } else {
+      if (typingStopTimerRef.current !== null) {
+        window.clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+      emitTyping(false);
+    }
   };
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -113,53 +173,88 @@ export function ChatComposer({
   return (
     <form
       onSubmit={handleSubmit}
-      className="shrink-0 border-t border-line bg-surface px-3 py-2.5 sm:px-4 sm:py-3"
+      className="shrink-0 bg-canvas px-3 pt-1.5 pb-3 sm:px-4 sm:pb-4"
     >
       {inlineHint && (
         <p
           role="alert"
-          className="mb-2 m-0 text-xs font-medium text-terracotta-text sm:text-sm"
+          className="mb-2 m-0 px-2 text-xs font-medium text-terracotta-text sm:text-sm"
         >
           {inlineHint}
         </p>
       )}
-      <div className="flex items-end gap-2">
-        <div className="relative min-w-0 flex-1">
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={value}
-            disabled={disabled}
-            maxLength={MAX_MESSAGE_LENGTH}
-            placeholder={placeholder}
-            aria-label="Message"
-            aria-invalid={Boolean(inlineHint)}
-            enterKeyHint="send"
-            onChange={(e) => handleChange(e.target.value)}
-            onPaste={handlePaste}
-            onKeyDown={handleKeyDown}
-            onFocus={onFocusInput}
-            className={`block max-h-[132px] min-h-[44px] w-full resize-none rounded-xl border bg-canvas px-3.5 py-2.5 text-[16px] leading-snug text-ink placeholder:text-muted/80 focus:ring-2 focus:ring-[var(--focus-ring)] focus:outline-none disabled:opacity-60 ${
-              inlineHint ? 'border-terracotta focus:border-terracotta' : 'border-line focus:border-marigold'
-            }`}
-          />
-          {showCounter && (
-            <span
-              aria-live="polite"
-              className="mt-1 block text-right text-xs tabular-nums text-muted"
+
+      {showCounter && (
+        <p
+          aria-live="polite"
+          className="mb-1.5 m-0 px-3 text-right text-xs tabular-nums text-muted"
+        >
+          {value.length} / {MAX_MESSAGE_LENGTH}
+        </p>
+      )}
+
+      <div
+        className={`relative flex items-end gap-1.5 rounded-[28px] border bg-surface p-1.5 transition-colors ${
+          inlineHint
+            ? 'border-terracotta'
+            : 'border-line focus-within:border-marigold'
+        }`}
+      >
+        <div className="relative shrink-0">
+          {confirmNextArmed && (
+            <div
+              role="tooltip"
+              className="pointer-events-none absolute bottom-full left-0 z-20 mb-2 whitespace-nowrap rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink shadow-[var(--shadow-soft)]"
             >
-              {value.length} / {MAX_MESSAGE_LENGTH}
-            </span>
+              Tap again to skip
+            </div>
           )}
+          <button
+            type="button"
+            onClick={onNextTap}
+            disabled={disabled}
+            aria-live="polite"
+            aria-label={confirmNextArmed ? 'Sure? Tap again to skip' : 'Next stranger'}
+            className={`inline-flex h-11 min-w-[60px] items-center justify-center rounded-full px-3.5 text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+              confirmNextArmed
+                ? 'bg-[var(--terracotta-solid)] text-[#FFFDF8] hover:bg-terracotta-hover'
+                : 'bg-canvas-subtle text-ink hover:bg-surface-hover'
+            }`}
+          >
+            {confirmNextArmed ? 'Sure?' : 'Next'}
+          </button>
         </div>
+
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          value={value}
+          disabled={disabled}
+          maxLength={MAX_MESSAGE_LENGTH}
+          placeholder={placeholder}
+          aria-label="Message"
+          aria-invalid={Boolean(inlineHint)}
+          enterKeyHint="send"
+          onChange={(e) => handleChange(e.target.value)}
+          onPaste={handlePaste}
+          onKeyDown={handleKeyDown}
+          onFocus={onFocusInput}
+          className="block max-h-[128px] min-h-[44px] min-w-0 flex-1 resize-none border-0 bg-transparent px-2 py-2.5 text-[16px] leading-snug text-ink placeholder:text-muted/80 focus:outline-none disabled:opacity-60"
+        />
+
         <button
           type="submit"
           disabled={!canSend}
+          onMouseDown={(e) => {
+            // Keep focus inside the input when tapping Send on desktop/touch.
+            if (canSend) {
+              e.preventDefault();
+            }
+          }}
           aria-label="Send message"
-          className="inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-marigold px-3.5 text-sm font-semibold text-marigold-ink transition-colors hover:bg-marigold-hover disabled:opacity-45 whitespace-nowrap cursor-pointer disabled:cursor-not-allowed sm:px-4"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-marigold text-marigold-ink transition-colors hover:bg-marigold-hover disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
         >
-          <span className="hidden sm:inline">Send</span>
-          <SendHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <ArrowUp className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
         </button>
       </div>
     </form>

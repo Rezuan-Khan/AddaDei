@@ -17,10 +17,14 @@ export function ThemeToggle({ variant = 'segmented', className = '' }: ThemeTogg
         onClick={toggleTheme}
         aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
         aria-pressed={isDark}
-        className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-muted transition-colors hover:bg-canvas-subtle hover:text-ink whitespace-nowrap shrink-0 cursor-pointer ${className}`}
+        className={`inline-flex min-h-[48px] items-center gap-2 rounded-xl px-3.5 py-2 text-base font-medium text-muted transition-colors hover:bg-canvas-subtle hover:text-ink whitespace-nowrap shrink-0 cursor-pointer ${className}`}
       >
-        {isDark ? <Sun className="h-4 w-4 shrink-0" aria-hidden="true" /> : <Moon className="h-4 w-4 shrink-0" aria-hidden="true" />}
-        <span>{isDark ? 'Light theme' : 'Dark theme'}</span>
+        {isDark ? (
+          <Sun className="h-5 w-5 shrink-0" aria-hidden="true" />
+        ) : (
+          <Moon className="h-5 w-5 shrink-0" aria-hidden="true" />
+        )}
+        <span>{isDark ? 'Light' : 'Dark'}</span>
       </button>
     );
   }
@@ -35,7 +39,7 @@ export function ThemeToggle({ variant = 'segmented', className = '' }: ThemeTogg
         type="button"
         onClick={() => setTheme('light')}
         aria-pressed={!isDark}
-        className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+        className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-base font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
           !isDark
             ? 'bg-surface text-ink border border-line'
             : 'text-muted hover:text-ink border border-transparent'
@@ -48,7 +52,7 @@ export function ThemeToggle({ variant = 'segmented', className = '' }: ThemeTogg
         type="button"
         onClick={() => setTheme('dark')}
         aria-pressed={isDark}
-        className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+        className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-base font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
           isDark
             ? 'bg-surface text-ink border border-line'
             : 'text-muted hover:text-ink border border-transparent'

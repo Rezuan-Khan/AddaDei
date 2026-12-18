@@ -1,4 +1,5 @@
-import 'dotenv/config';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import fs from 'node:fs';
 import http, { type IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,31 +7,26 @@ import express from 'express';
 import { Server as SocketIOServer } from 'socket.io';
 import {
   MAX_APPEAL_LENGTH,
-  type BrowserCategory,
   type ClientToServerEvents,
   type ServerToClientEvents,
   type SubmissionType,
-  type TrafficSources,
 } from './shared/chat-types.ts';
-import { LoginThrottle, readAdminSession } from './server/admin-auth.ts';
-import { createAdminRouter } from './server/admin-routes.ts';
-import { hmacHash } from './server/crypto-hash.ts';
-import { extractClientIp, resolveCountryFromRequest } from './server/geo.ts';
+import { buildRobotsTxt, buildSitemapXml, resolveRouteSeo } from './shared/seo.ts';
+import { sha256Hash } from './server/crypto-hash.ts';
+import { extractClientIp } from './server/geo.ts';
 import { ChatEngine } from './server/matchmaking.ts';
 import { SafetyStore, toPublicBanInfo } from './server/safety-store.ts';
-import { getTurnstileSiteKey } from './server/turnstile.ts';
+import { injectSeoIntoHtml, resolveRequestBaseUrl } from './server/seo-html.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distDir = path.resolve(__dirname, 'dist');
-const isProd = process.env.NODE_ENV === 'production';
-const port = Number.parseInt(process.env.PORT ?? '3000', 10) || 3000;
+const isProd = !process.argv.includes('--dev');
+const port = 3000;
 
 const BAN_ID_RE = /^AD-[A-F0-9]{5}-[A-F0-9]{5}$/;
 const SIMPLE_EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,120}\.[^\s@]{2,24}$/;
 const SUBMISSION_TYPES = new Set<SubmissionType>(['feedback', 'support', 'feature_request']);
-const GOOGLE_HOST_RE = /(^|\.)google\.[a-z.]+$/i;
-const FACEBOOK_HOST_RE = /(^|\.)(facebook\.com|fb\.com|fb\.me)$/i;
 
 function normalizeHost(raw: string | undefined): string {
   if (!raw) {
@@ -110,138 +106,17 @@ function sanitizeString(value: unknown, minLen: number, maxLen: number): string 
   return trimmed;
 }
 
-function classifyDevice(hint: unknown, userAgent: string | undefined): 'mobile' | 'tablet' | 'desktop' {
-  if (hint === 'mobile' || hint === 'tablet' || hint === 'desktop') {
-    return hint;
-  }
-  const ua = (userAgent ?? '').toLowerCase();
-  if (/ipad|tablet|playbook|silk/.test(ua)) return 'tablet';
-  if (/mobi|android|iphone|ipod/.test(ua)) return 'mobile';
-  return 'desktop';
-}
-
-function classifyBrowser(userAgent: string | undefined): BrowserCategory {
-  const ua = (userAgent ?? '').toLowerCase();
-  if (!ua) return 'other';
-  if (/samsungbrowser/.test(ua)) return 'samsung';
-  if (/opr\/|opera/.test(ua)) return 'opera';
-  if (/edg\/|edga\/|edgios/.test(ua)) return 'edge';
-  if (/firefox|fxios/.test(ua)) return 'firefox';
-  if (/chrome|crios|chromium/.test(ua)) return 'chrome';
-  if (/safari/.test(ua)) return 'safari';
-  return 'other';
-}
-
-function classifyTrafficSource(
-  rawHost: unknown,
-  expectedHost: string,
-): keyof TrafficSources {
-  if (typeof rawHost !== 'string') {
-    return 'direct';
-  }
-  const host = rawHost.trim().toLowerCase().slice(0, 120);
-  if (!host || !/^[a-z0-9.-]+$/.test(host) || host === expectedHost.replace(/:\d+$/, '')) {
-    return 'direct';
-  }
-  if (GOOGLE_HOST_RE.test(host)) {
-    return 'google';
-  }
-  if (FACEBOOK_HOST_RE.test(host)) {
-    return 'facebook';
-  }
-  return 'other';
-}
-
-const LOCKED_ADMIN_HEADER_KEYS = new Set([
-  'cache-control',
-  'pragma',
-  'expires',
-  'etag',
-  'last-modified',
-  'x-frame-options',
-  'content-security-policy',
-  'x-robots-tag',
-]);
-
-function isAdminPath(pathname: string): boolean {
-  const lower = pathname.toLowerCase();
-  return (
-    lower === '/admin' ||
-    lower.startsWith('/admin/') ||
-    lower === '/api/admin' ||
-    lower.startsWith('/api/admin/')
-  );
-}
-
-function applyAdminHeaders(res: express.Response): void {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-  res.removeHeader('ETag');
-  res.removeHeader('Last-Modified');
-}
-
-function stripLockedAdminHeaders(
-  headers: http.OutgoingHttpHeaders | http.OutgoingHttpHeader[] | undefined,
-): http.OutgoingHttpHeaders | http.OutgoingHttpHeader[] | undefined {
-  if (!headers) {
-    return headers;
-  }
-  if (Array.isArray(headers)) {
-    const filtered: http.OutgoingHttpHeader[] = [];
-    for (let i = 0; i < headers.length; i += 2) {
-      const key = String(headers[i] ?? '').toLowerCase();
-      if (!LOCKED_ADMIN_HEADER_KEYS.has(key)) {
-        filtered.push(headers[i], headers[i + 1]);
-      }
-    }
-    return filtered;
-  }
-  const copy: http.OutgoingHttpHeaders = {};
-  for (const [key, value] of Object.entries(headers)) {
-    if (!LOCKED_ADMIN_HEADER_KEYS.has(key.toLowerCase())) {
-      copy[key] = value;
-    }
-  }
-  return copy;
-}
-
-function lockAdminHeaders(res: express.Response): void {
-  applyAdminHeaders(res);
-  const originalWriteHead = res.writeHead.bind(res) as (...args: unknown[]) => express.Response;
-  res.writeHead = ((
-    statusCode: number,
-    reasonOrHeaders?: string | http.OutgoingHttpHeaders | http.OutgoingHttpHeader[],
-    maybeHeaders?: http.OutgoingHttpHeaders | http.OutgoingHttpHeader[],
-  ) => {
-    applyAdminHeaders(res);
-    if (typeof reasonOrHeaders === 'string') {
-      return maybeHeaders !== undefined
-        ? originalWriteHead(statusCode, reasonOrHeaders, stripLockedAdminHeaders(maybeHeaders))
-        : originalWriteHead(statusCode, reasonOrHeaders);
-    }
-    return reasonOrHeaders !== undefined
-      ? originalWriteHead(statusCode, stripLockedAdminHeaders(reasonOrHeaders))
-      : originalWriteHead(statusCode);
-  }) as express.Response['writeHead'];
-}
-
 async function startServer(): Promise<void> {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
 
-  const safetyStore = new SafetyStore({ persist: true });
-  const loginThrottle = new LoginThrottle();
+  const safetyStore = new SafetyStore();
   const allowAppealReq = createWindowLimiter(60 * 60 * 1000, 8);
   const allowStatusReq = createWindowLimiter(60 * 1000, 40);
-  const allowVisitReq = createWindowLimiter(60 * 1000, 30);
   const allowSubmissionReq = createWindowLimiter(60 * 60 * 1000, 10);
 
-  // Block dotfiles, environment files, and the local server data directory before any static/Vite middleware.
+  // Block dotfiles and traversal paths before any static/Vite middleware.
   app.use((req, res, next) => {
     let decoded = req.path;
     try {
@@ -257,7 +132,6 @@ async function startServer(): Promise<void> {
     if (
       decoded.includes('..') ||
       decoded.includes('\0') ||
-      /\.adda-dei-data/i.test(decoded) ||
       /(^|\/)\.(?!well-known(\/|$))/i.test(dotCheckPath)
     ) {
       res.status(404).end();
@@ -266,16 +140,11 @@ async function startServer(): Promise<void> {
     next();
   });
 
-  // Security headers. Leave public/chat routes free of X-Frame-Options so embedded previews keep working;
-  // enforce strict X-Frame-Options DENY, CSP frame-ancestors 'none', no-store, and noindex on /admin* and /api/admin*.
+  // Security headers and noindex for private/API routes.
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    if (isAdminPath(req.path)) {
-      delete req.headers['if-none-match'];
-      delete req.headers['if-modified-since'];
-      lockAdminHeaders(res);
-    } else if (
+    if (
       req.path === '/chat' ||
       req.path.startsWith('/chat/') ||
       req.path === '/banned' ||
@@ -287,42 +156,26 @@ async function startServer(): Promise<void> {
     next();
   });
 
-  // Server-side redirect for unauthenticated GET/HEAD requests to /admin and /admin/* (except /admin/login).
-  app.use((req, res, next) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      next();
-      return;
-    }
-    const trimmed = req.path.length > 1 ? req.path.replace(/\/+$/, '') : req.path;
-    const normalized = trimmed.toLowerCase();
-    if (normalized === '/admin' || normalized.startsWith('/admin/')) {
-      if (normalized !== '/admin/login' && !readAdminSession(req, safetyStore)) {
-        res.redirect(302, '/admin/login');
-        return;
-      }
-      if (normalized === '/admin/login' && trimmed !== '/admin/login') {
-        res.redirect(302, '/admin/login');
-        return;
-      }
-      if (trimmed.slice(0, 6) !== '/admin') {
-        res.redirect(302, `/admin${trimmed.slice(6).replace(/^\/+/, '/')}`);
-        return;
-      }
-    }
-    next();
-  });
-
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
 
-  // Public runtime feature configuration (never exposes secret keys).
-  app.get('/api/config', (_req, res) => {
-    const turnstileSiteKey = getTurnstileSiteKey();
-    res.json({
-      turnstileSiteKey,
-      turnstileEnabled: turnstileSiteKey !== null,
-    });
+  app.get('/robots.txt', (req, res) => {
+    const baseUrl = resolveRequestBaseUrl(req.headers);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildRobotsTxt(baseUrl));
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const baseUrl = resolveRequestBaseUrl(req.headers);
+    if (!baseUrl) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildSitemapXml(baseUrl));
   });
 
   // Severe word list for instant browser-side pre-check (also enforced authoritatively on server).
@@ -335,18 +188,16 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // Check caller's own active ban/cooldown status using HMAC-hashed identifiers.
+  // Check caller's own active ban/cooldown status using SHA-256 hashed identifiers.
   app.post('/api/safety/ban-status', express.json({ limit: '4kb' }), (req, res) => {
     if (!isSameOrigin(req)) {
       res.status(403).end();
       return;
     }
     const rawIp = extractClientIp(req.headers, req.socket.remoteAddress);
-    const ipHash = rawIp ? hmacHash('ip', rawIp) : null;
+    const ipHash = rawIp ? sha256Hash('ip', rawIp) : null;
     const rawDevice = sanitizeString(req.body?.deviceId, 4, 128);
-    const rawFp = sanitizeString(req.body?.fingerprint, 4, 300);
-    const deviceHash = rawDevice ? hmacHash('dev', rawDevice) : null;
-    const fpHash = rawFp ? hmacHash('fp', rawFp) : null;
+    const deviceHash = rawDevice ? sha256Hash('dev', rawDevice) : null;
 
     const rateKey = deviceHash ?? ipHash ?? 'anon';
     if (!allowStatusReq(rateKey)) {
@@ -356,7 +207,6 @@ async function startServer(): Promise<void> {
 
     const active = safetyStore.findActiveBan({
       deviceHash,
-      fingerprintHash: fpHash,
       ipHash,
     });
     if (!active) {
@@ -366,18 +216,16 @@ async function startServer(): Promise<void> {
     res.json({ banned: true, ban: toPublicBanInfo(active) });
   });
 
-  // Submit one appeal per active Ban ID (verified against the caller's hashed device/fingerprint).
+  // Submit one appeal per active Ban ID (in server memory only).
   app.post('/api/appeals', express.json({ limit: '8kb' }), (req, res) => {
     if (!isSameOrigin(req)) {
       res.status(403).json({ ok: false, error: 'Origin not allowed.' });
       return;
     }
     const rawIp = extractClientIp(req.headers, req.socket.remoteAddress);
-    const ipHash = rawIp ? hmacHash('ip', rawIp) : null;
+    const ipHash = rawIp ? sha256Hash('ip', rawIp) : null;
     const rawDevice = sanitizeString(req.body?.deviceId, 4, 128);
-    const rawFp = sanitizeString(req.body?.fingerprint, 4, 300);
-    const deviceHash = rawDevice ? hmacHash('dev', rawDevice) : null;
-    const fpHash = rawFp ? hmacHash('fp', rawFp) : null;
+    const deviceHash = rawDevice ? sha256Hash('dev', rawDevice) : null;
 
     const rateKey = deviceHash ?? ipHash ?? 'anon';
     if (!allowAppealReq(rateKey)) {
@@ -413,7 +261,6 @@ async function startServer(): Promise<void> {
     const result = safetyStore.submitAppeal({
       banId: rawBanId,
       deviceHash,
-      fingerprintHash: fpHash,
       message: rawMessage,
       contactEmail,
     });
@@ -424,36 +271,19 @@ async function startServer(): Promise<void> {
     res.status(201).json({ ok: true });
   });
 
-  // Anonymous daily visit counter (coarse device, browser, referrer bucket, country, and HMAC-hashed device ID for new vs returning counts only).
-  app.post('/api/stats/visit', express.json({ limit: '2kb' }), (req, res) => {
-    if (!isSameOrigin(req)) {
-      res.status(403).end();
-      return;
-    }
-    const rawIp = extractClientIp(req.headers, req.socket.remoteAddress);
-    const rateKey = rawIp ? hmacHash('ip', rawIp) : 'anon';
-    if (!allowVisitReq(rateKey)) {
-      res.status(204).end();
-      return;
-    }
-    const rawDevice = sanitizeString(req.body?.deviceId, 4, 128);
-    const deviceHash = rawDevice ? hmacHash('dev', rawDevice) : null;
-    const device = classifyDevice(req.body?.deviceHint, req.headers['user-agent']);
-    const browser = classifyBrowser(req.headers['user-agent']);
-    const source = classifyTrafficSource(req.body?.referrerHost, getExpectedHost(req));
-    const country = resolveCountryFromRequest(req.headers, req.socket.remoteAddress);
-    safetyStore.recordVisit({ device, browser, source, country, deviceHash });
-    res.status(204).end();
-  });
-
-  // Public feedback, support messages, and feature requests (read/managed inside /admin/inbox).
+  // Public feedback, support messages, and feature requests (kept in memory with size cap).
   app.post('/api/submissions', express.json({ limit: '16kb' }), (req, res) => {
     if (!isSameOrigin(req)) {
       res.status(403).json({ ok: false, error: 'Origin not allowed.' });
       return;
     }
+    // Hidden honeypot field stops automated form spam.
+    if (typeof req.body?.honeypot === 'string' && req.body.honeypot.trim().length > 0) {
+      res.status(201).json({ ok: true, id: 'ignored' });
+      return;
+    }
     const rawIp = extractClientIp(req.headers, req.socket.remoteAddress);
-    const rateKey = rawIp ? hmacHash('ip', rawIp) : 'anon';
+    const rateKey = rawIp ? sha256Hash('ip', rawIp) : 'anon';
     if (!allowSubmissionReq(rateKey)) {
       res.status(429).json({ ok: false, error: 'Too many submissions. Please wait and try again.' });
       return;
@@ -500,7 +330,6 @@ async function startServer(): Promise<void> {
   });
 
   const httpServer = http.createServer(app);
-  // Single Cloud Run instance configuration: 3600s request timeout for long-lived sockets.
   httpServer.requestTimeout = 3_600_000;
   httpServer.keepAliveTimeout = 65_000;
   httpServer.headersTimeout = 66_000;
@@ -523,12 +352,6 @@ async function startServer(): Promise<void> {
   io.on('connection', (socket) => {
     chatEngine.registerSocket(socket);
   });
-
-  // Mount protected admin API (custom bcrypt login + moderation queues + stats).
-  app.use(
-    '/api/admin',
-    createAdminRouter({ safetyStore, chatEngine, loginThrottle, isSameOrigin }),
-  );
 
   // Receives navigator.sendBeacon notifications on page close / reload to apply the 10s grace window.
   app.post('/api/session/unload', express.text({ type: '*/*', limit: '2kb' }), (req, res) => {
@@ -555,13 +378,27 @@ async function startServer(): Promise<void> {
   });
 
   if (!isProd) {
+    const reqBaseUrlStore = new AsyncLocalStorage<string>();
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
+      plugins: [
+        {
+          name: 'adda-dei-seo-html',
+          transformIndexHtml: {
+            order: 'post',
+            handler(html, ctx) {
+              const rawUrl = ctx.originalUrl ?? '/';
+              const baseUrl = reqBaseUrlStore.getStore() ?? '';
+              return injectSeoIntoHtml(html, rawUrl, baseUrl);
+            },
+          },
+        },
+      ],
       server: {
         middlewareMode: true,
         hmr: false,
         fs: {
-          deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.adda-dei-data/**'],
+          deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**'],
         },
       },
       appType: 'spa',
@@ -570,24 +407,30 @@ async function startServer(): Promise<void> {
       if (req.path.startsWith('/socket.io')) {
         return;
       }
-      vite.middlewares(req, res, next);
+      const baseUrl = resolveRequestBaseUrl(req.headers);
+      reqBaseUrlStore.run(baseUrl, () => {
+        vite.middlewares(req, res, next);
+      });
     });
   } else {
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    const indexHtmlTemplate = fs.readFileSync(indexHtmlPath, 'utf8');
     app.use(express.static(distDir, { index: false }));
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/') || req.path.startsWith('/socket.io')) {
         next();
         return;
       }
-      if (isAdminPath(req.path)) {
-        res.sendFile(path.join(distDir, 'index.html'), {
-          cacheControl: false,
-          etag: false,
-          lastModified: false,
-        });
+      const baseUrl = resolveRequestBaseUrl(req.headers);
+      const seoMeta = resolveRouteSeo(req.path);
+      const rendered = injectSeoIntoHtml(indexHtmlTemplate, req.path, baseUrl);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      if (!seoMeta.indexable && seoMeta.path === '/404') {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        res.status(404).send(rendered);
         return;
       }
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.status(200).send(rendered);
     });
   }
 
@@ -598,7 +441,6 @@ async function startServer(): Promise<void> {
   const shutdown = () => {
     chatEngine.dispose();
     safetyStore.dispose();
-    loginThrottle.dispose();
     io.close(() => {
       httpServer.close(() => {
         process.exit(0);
