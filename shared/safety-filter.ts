@@ -155,7 +155,7 @@ export function buildDefaultWordEntries(): WordEntry[] {
   return [...make(DEFAULT_WORD_LIST.severe, 'block'), ...make(DEFAULT_WORD_LIST.mild, 'mild')];
 }
 
-const ZERO_WIDTH_RE = /[\u200B-\u200D\uFEFF\u00AD]/g;
+const ZERO_WIDTH_RE = /[\u200B-\u200D\u202A-\u202E\u2066-\u2069\uFEFF\u00AD]/g;
 const BANGLA_DIGITS: Record<string, string> = {
   '০': '0',
   '১': '1',
@@ -234,8 +234,11 @@ export function matchesWordList(text: string, words: readonly string[]): string 
     return null;
   }
   const cleanBangla = normalizeBangla(text);
+  const compactBangla = cleanBangla.replace(/[\s.\-_*·্]+/g, '');
   const cleanLatin = normalizeLatin(text);
   const collapsedLatin = collapseRuns(cleanLatin, 1);
+  // Collapse sequences of single spaced letters (e.g. "f u c k" or "f.u.c.k" -> "fuck").
+  const despacedLatin = cleanLatin.replace(/\b([a-z])(?:\s+(?=[a-z]\b))+/g, '$1');
 
   for (const rawWord of words) {
     const word = rawWord.trim();
@@ -244,7 +247,8 @@ export function matchesWordList(text: string, words: readonly string[]): string 
     }
     if (hasBanglaScript(word)) {
       const target = normalizeBangla(word);
-      if (target && cleanBangla.includes(target)) {
+      const compactTarget = target.replace(/[\s.\-_*·্]+/g, '');
+      if (target && (cleanBangla.includes(target) || (compactTarget.length >= 3 && compactBangla.includes(compactTarget)))) {
         return word;
       }
       continue;
@@ -255,7 +259,7 @@ export function matchesWordList(text: string, words: readonly string[]): string 
       continue;
     }
     const boundaryRe = new RegExp(`(?:^|\\s)${escapeRegExp(normWord)}(?:$|\\s)`);
-    if (boundaryRe.test(cleanLatin)) {
+    if (boundaryRe.test(cleanLatin) || boundaryRe.test(despacedLatin)) {
       return word;
     }
     if (normWord.length >= 4) {
@@ -272,21 +276,21 @@ export function matchesWordList(text: string, words: readonly string[]): string 
 }
 
 // Masking patterns (all linear-time, bounded quantifiers, no nested repetition).
-const EMAIL_RE = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,120}\.[A-Za-z]{2,24}/g;
+const EMAIL_RE = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,120}\.[A-Za-z]{1,24}/g;
 const OBFUSCATED_EMAIL_RE =
-  /\b[A-Za-z0-9._%+-]{1,40}\s*(?:\[at\]|\(at\))\s*[A-Za-z0-9-]{1,40}\s*(?:\[dot\]|\(dot\)|\.)\s*[A-Za-z]{2,12}\b/gi;
+  /\b[A-Za-z0-9._%+-]{1,40}\s*(?:\[at\]|\(at\)|\bat\b)\s*[A-Za-z0-9-]{1,40}\s*(?:\[dot\]|\(dot\)|\bdot\b|\.)\s*[A-Za-z]{2,12}\b/gi;
 const URL_PROTO_RE = /\b(?:https?:\/\/|www\.)[^\s<>()[\]{}]{1,300}/gi;
 const KNOWN_DOMAIN_RE =
-  /\b(?:[A-Za-z0-9-]{1,40}\.){1,4}(?:com\.bd|com|net|org|io|co|bd|me|ly|gg|tv|xyz|info|app|dev|link|site|online|shop|in|uk|us|ca|au|de|fr|jp|sg|to|cc|be)(?:\/[^\s<>()[\]{}]{0,200})?\b/gi;
+  /\b(?:[A-Za-z0-9-]{1,40}\.){1,4}(?:com\.bd|com|net|org|io|co|bd|me|ly|gg|tv|xyz|info|app|dev|link|site|online|shop|store|club|fun|vip|top|tk|ml|ga|cf|in|uk|us|ca|au|de|fr|jp|sg|to|cc|be)(?:\/[^\s<>()[\]{}]{0,200})?\b/gi;
 const SOCIAL_HANDLE_RE = /(^|[\s(,;:])@[A-Za-z0-9_][A-Za-z0-9_.]{1,29}\b/g;
 const SOCIAL_PREFIX_RE =
-  /\b(ig|insta|instagram|snap|snapchat|tg|telegram|fb|facebook|whatsapp|wa|imo|viber|discord|tiktok|twitter|x|skype|linkedin)\s*(?:id|handle|username|user)?(?:\s*[:=]\s*|\s+-\s+)[A-Za-z0-9_.+-]{2,40}\b/gi;
+  /\b(ig|insta|instagram|snap|snapchat|tg|telegram|fb|facebook|whatsapp|wa|imo|viber|discord|tiktok|twitter|x|skype|linkedin)\s*(?:id|handle|username|user)?(?:\s*[:=]\s*|\s+-\s+|\s+is\s+)([A-Za-z0-9_.+-](?:\s?[A-Za-z0-9_.+-]){1,39})\b/gi;
 const BD_PHONE_RE =
-  /(?:\+?88[\s.-]{0,2})?01[3-9](?:[\s.-]{0,2}\d){8}\b/g;
+  /(?:\+?88[\s.-]{0,2})?0\s?1\s?[3-9](?:[\s.-]{0,2}\d){8}\b/g;
 const BANGLA_PHONE_RE =
-  /(?:\+?৮৮[\s.-]{0,2})?০১[৩-৯](?:[\s.-]{0,2}[০-৯]){8}/g;
+  /(?:\+?৮৮[\s.-]{0,2})?০\s?১\s?[৩-৯](?:[\s.-]{0,2}[০-৯]){8}/g;
 const INTL_PHONE_RE =
-  /(?:^|[\s(,;:])(?:\+\d{1,3}[\s.-]{0,2})?(?:\(?\d{2,4}\)?[\s.-]{0,2}){2,4}\d{2,5}(?=$|[\s).,;!?])/g;
+  /(?:^|[\s(,;:])(?:\+\d{1,3}[\s.-]{0,2})?(?:\(?\d{1,4}\)?[\s.-]{0,2}){2,11}\d{1,5}(?=$|[\s).,;!?])/g;
 
 export interface MaskResult {
   text: string;

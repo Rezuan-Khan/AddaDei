@@ -20,6 +20,7 @@ interface ChatComposerProps {
   inlineHint?: string | null;
   replyTo?: ReplyReference | null;
   focusSignal?: number;
+  roomKey?: string | null;
   onChange: (value: string) => void;
   onSend: (metrics: DraftMetrics) => void;
   onNextTap: () => void;
@@ -36,6 +37,7 @@ export function ChatComposer({
   inlineHint = null,
   replyTo = null,
   focusSignal = 0,
+  roomKey = null,
   onChange,
   onSend,
   onNextTap,
@@ -48,28 +50,41 @@ export function ChatComposer({
   const typingEventsRef = useRef(0);
   const pastedCharsRef = useRef(0);
   const draftStartedAtRef = useRef<number | null>(null);
-  const typingActiveRef = useRef(false);
+  // Only remembers whether we owe a { typing: false } on idle/blur/send/empty/unmount.
+  // Never gates or blocks sending { typing: true }.
+  const needsStopEmitRef = useRef(false);
   const typingStopTimerRef = useRef<number | null>(null);
+  const onTypingChangeRef = useRef(onTypingChange);
+  onTypingChangeRef.current = onTypingChange;
 
-  const emitTyping = (next: boolean) => {
-    if (typingActiveRef.current === next) {
-      return;
+  const clearTypingTimer = () => {
+    if (typingStopTimerRef.current !== null) {
+      window.clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
     }
-    typingActiveRef.current = next;
-    onTypingChange?.(next);
   };
+
+  const stopTyping = () => {
+    const shouldEmit = needsStopEmitRef.current || typingStopTimerRef.current !== null;
+    clearTypingTimer();
+    needsStopEmitRef.current = false;
+    if (shouldEmit) {
+      onTypingChangeRef.current?.(false);
+    }
+  };
+
+  // Reset typing timer state whenever a new chat room starts.
+  useEffect(() => {
+    clearTypingTimer();
+    needsStopEmitRef.current = false;
+  }, [roomKey]);
 
   useEffect(() => {
     return () => {
-      if (typingStopTimerRef.current !== null) {
-        window.clearTimeout(typingStopTimerRef.current);
-      }
-      if (typingActiveRef.current) {
-        typingActiveRef.current = false;
-        onTypingChange?.(false);
-      }
+      stopTyping();
     };
-  }, [onTypingChange]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -93,11 +108,7 @@ export function ChatComposer({
       typingEventsRef.current = 0;
       pastedCharsRef.current = 0;
       draftStartedAtRef.current = null;
-      if (typingStopTimerRef.current !== null) {
-        window.clearTimeout(typingStopTimerRef.current);
-        typingStopTimerRef.current = null;
-      }
-      emitTyping(false);
+      stopTyping();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
@@ -121,11 +132,7 @@ export function ChatComposer({
     if (disabled || value.trim().length === 0 || Boolean(inlineHint)) {
       return;
     }
-    if (typingStopTimerRef.current !== null) {
-      window.clearTimeout(typingStopTimerRef.current);
-      typingStopTimerRef.current = null;
-    }
-    emitTyping(false);
+    stopTyping();
     onSend(flushMetrics());
     // Keep the keyboard open on mobile and focus ready for the next line.
     window.requestAnimationFrame(() => {
@@ -158,20 +165,16 @@ export function ChatComposer({
     onChange(next);
 
     if (next.trim().length > 0 && !disabled) {
-      emitTyping(true);
-      if (typingStopTimerRef.current !== null) {
-        window.clearTimeout(typingStopTimerRef.current);
-      }
+      needsStopEmitRef.current = true;
+      onTypingChangeRef.current?.(true);
+      clearTypingTimer();
       typingStopTimerRef.current = window.setTimeout(() => {
         typingStopTimerRef.current = null;
-        emitTyping(false);
-      }, 2200);
+        needsStopEmitRef.current = false;
+        onTypingChangeRef.current?.(false);
+      }, 3000);
     } else {
-      if (typingStopTimerRef.current !== null) {
-        window.clearTimeout(typingStopTimerRef.current);
-        typingStopTimerRef.current = null;
-      }
-      emitTyping(false);
+      stopTyping();
     }
   };
 
@@ -283,6 +286,7 @@ export function ChatComposer({
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
             onFocus={onFocusInput}
+            onBlur={stopTyping}
             className="block max-h-[128px] min-h-[44px] min-w-0 flex-1 resize-none border-0 bg-transparent px-2 py-2.5 text-[16px] leading-snug text-ink placeholder:text-muted/80 focus:outline-none disabled:opacity-60"
           />
 

@@ -102,7 +102,7 @@ export function ReportSheet({
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Anything helpful for the reviewer…"
-            className="block w-full resize-none rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-[15px] text-ink placeholder:text-muted/80 focus:border-marigold focus:ring-2 focus:ring-[var(--focus-ring)] focus:outline-none"
+            className="block w-full resize-none rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-base text-ink placeholder:text-muted/80 focus:border-marigold focus:ring-2 focus:ring-[var(--focus-ring)] focus:outline-none"
           />
           <p className="mt-1 m-0 text-right text-xs tabular-nums text-muted">
             {note.length} / {MAX_REPORT_NOTE_LENGTH}

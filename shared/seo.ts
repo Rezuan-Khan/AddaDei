@@ -14,11 +14,12 @@ export interface SharedFaqItem {
   answer: string;
 }
 
+import { SITE_URL } from '../src/config.ts';
+
 export const SITE_NAME = 'Adda Dei';
-// Set your real production domain here (e.g. 'https://example.com') once connected.
-// When empty, non-preview production request origins are used automatically;
+// Derived from the single production domain constant in src/config.ts.
 // ais-dev / ais-pre / run.app preview hosts are never emitted in sitemap or canonical tags.
-export const PRODUCTION_SITE_URL = '';
+export const PRODUCTION_SITE_URL = SITE_URL;
 export const DEFAULT_OG_IMAGE_PATH = '/og-image.png';
 export const DEFAULT_OG_IMAGE_ALT =
   'Adda Dei logo featuring two clay tea cups whose rising steam forms two speech bubbles';
@@ -140,7 +141,7 @@ export const INDEXABLE_ROUTES: SeoRouteMeta[] = [
     label: 'Privacy policy',
     title: 'Privacy Policy — Adda Dei',
     description:
-      'Understand what Adda Dei never collects, how live chats travel over Supabase Realtime without being stored, how matching uses a temporary waiting list, and how reported chats (last 50 messages) are saved for review.',
+      'Learn what Adda Dei never collects, how live chats stay off disk via Supabase Realtime, and how reported chats (last 50 messages) are saved for safety review.',
     indexable: true,
     changefreq: 'monthly',
     priority: '0.5',
@@ -288,20 +289,11 @@ export function buildJsonLd(
     return [
       {
         '@context': 'https://schema.org',
-        '@type': 'WebApplication',
+        '@type': 'WebSite',
         name: SITE_NAME,
         url: homeUrl,
-        applicationCategory: 'CommunicationApplication',
-        operatingSystem: 'All',
-        isAccessibleForFree: true,
         inLanguage: ['en', 'bn'],
         description: meta.description,
-        image: cleanBase ? `${cleanBase}${DEFAULT_OG_IMAGE_PATH}` : DEFAULT_OG_IMAGE_PATH,
-        offers: {
-          '@type': 'Offer',
-          price: '0',
-          priceCurrency: 'USD',
-        },
       },
       {
         '@context': 'https://schema.org',

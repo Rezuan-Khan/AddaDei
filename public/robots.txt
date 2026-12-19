@@ -3,3 +3,5 @@ Allow: /
 Disallow: /api/
 Disallow: /chat
 Disallow: /banned
+
+Sitemap: https://addadei.com/sitemap.xml

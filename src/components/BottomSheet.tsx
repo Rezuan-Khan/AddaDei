@@ -9,6 +9,7 @@ interface BottomSheetProps {
 }
 
 export function BottomSheet({ open, onClose, title, children }: BottomSheetProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -31,6 +32,38 @@ export function BottomSheet({ open, onClose, title, children }: BottomSheetProps
       if (event.key === 'Escape') {
         event.preventDefault();
         onCloseRef.current();
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        const container = dialogRef.current;
+        if (!container) {
+          return;
+        }
+        const focusable = Array.from(
+          container.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => !el.hasAttribute('hidden') && el.getAttribute('aria-hidden') !== 'true');
+
+        if (focusable.length === 0) {
+          event.preventDefault();
+          return;
+        }
+
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (event.shiftKey) {
+          if (!active || active === first || !container.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !container.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
 
@@ -60,7 +93,10 @@ export function BottomSheet({ open, onClose, title, children }: BottomSheetProps
         aria-hidden="true"
         onClick={onClose}
       />
-      <div className="adda-sheet-enter relative z-10 flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-3xl border border-line bg-surface shadow-[var(--shadow-sheet)] pb-safe md:rounded-2xl">
+      <div
+        ref={dialogRef}
+        className="adda-sheet-enter relative z-10 flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-3xl border border-line bg-surface shadow-[var(--shadow-sheet)] pb-safe md:rounded-2xl"
+      >
         <div className="flex justify-center pt-3 pb-1 md:hidden" aria-hidden="true">
           <span className="h-1.5 w-10 rounded-full bg-line-strong" />
         </div>

@@ -1,19 +1,51 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { pruneExpiredBlocks } from '@/src/lib/blocked-users';
 import { RouterProvider, useRouter } from '@/src/lib/router';
 import { pruneExpiredSavedChats } from '@/src/lib/saved-chats';
 import { applyClientSeo } from '@/src/lib/seo';
 import { ThemeProvider } from '@/src/lib/theme';
-import { AboutPage } from '@/src/pages/AboutPage';
-import { BannedPage } from '@/src/pages/BannedPage';
-import { ChatPage } from '@/src/pages/ChatPage';
-import { CommunityRulesPage } from '@/src/pages/CommunityRulesPage';
 import { HomePage } from '@/src/pages/HomePage';
-import { HowItWorksPage } from '@/src/pages/HowItWorksPage';
-import { CookiesPage, PrivacyPage, TermsPage } from '@/src/pages/LegalPages';
-import { NotFoundPage } from '@/src/pages/NotFoundPage';
-import { SafetyPage } from '@/src/pages/SafetyPage';
-import { FeedbackPage, SupportPage } from '@/src/pages/SupportFeedbackPages';
+
+const AboutPage = lazy(() =>
+  import('@/src/pages/AboutPage').then((m) => ({ default: m.AboutPage })),
+);
+const BannedPage = lazy(() =>
+  import('@/src/pages/BannedPage').then((m) => ({ default: m.BannedPage })),
+);
+const ChatPage = lazy(() =>
+  import('@/src/pages/ChatPage').then((m) => ({ default: m.ChatPage })),
+);
+const CommunityRulesPage = lazy(() =>
+  import('@/src/pages/CommunityRulesPage').then((m) => ({ default: m.CommunityRulesPage })),
+);
+const HowItWorksPage = lazy(() =>
+  import('@/src/pages/HowItWorksPage').then((m) => ({ default: m.HowItWorksPage })),
+);
+const CookiesPage = lazy(() =>
+  import('@/src/pages/LegalPages').then((m) => ({ default: m.CookiesPage })),
+);
+const PrivacyPage = lazy(() =>
+  import('@/src/pages/LegalPages').then((m) => ({ default: m.PrivacyPage })),
+);
+const TermsPage = lazy(() =>
+  import('@/src/pages/LegalPages').then((m) => ({ default: m.TermsPage })),
+);
+const NotFoundPage = lazy(() =>
+  import('@/src/pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
+);
+const SafetyPage = lazy(() =>
+  import('@/src/pages/SafetyPage').then((m) => ({ default: m.SafetyPage })),
+);
+const FeedbackPage = lazy(() =>
+  import('@/src/pages/SupportFeedbackPages').then((m) => ({ default: m.FeedbackPage })),
+);
+const SupportPage = lazy(() =>
+  import('@/src/pages/SupportFeedbackPages').then((m) => ({ default: m.SupportPage })),
+);
+
+function RouteFallback() {
+  return <div className="min-h-[100dvh] bg-canvas" aria-busy="true" />;
+}
 
 function AppRoutes() {
   const { pathname } = useRouter();
@@ -26,51 +58,32 @@ function AppRoutes() {
     return <HomePage />;
   }
 
+  let page = <NotFoundPage />;
   if (pathname === '/chat') {
-    return <ChatPage />;
+    page = <ChatPage />;
+  } else if (pathname === '/banned') {
+    page = <BannedPage />;
+  } else if (pathname === '/about') {
+    page = <AboutPage />;
+  } else if (pathname === '/how-it-works') {
+    page = <HowItWorksPage />;
+  } else if (pathname === '/safety') {
+    page = <SafetyPage />;
+  } else if (pathname === '/community-rules') {
+    page = <CommunityRulesPage />;
+  } else if (pathname === '/privacy') {
+    page = <PrivacyPage />;
+  } else if (pathname === '/terms') {
+    page = <TermsPage />;
+  } else if (pathname === '/cookies') {
+    page = <CookiesPage />;
+  } else if (pathname === '/support') {
+    page = <SupportPage />;
+  } else if (pathname === '/feedback') {
+    page = <FeedbackPage />;
   }
 
-  if (pathname === '/banned') {
-    return <BannedPage />;
-  }
-
-  if (pathname === '/about') {
-    return <AboutPage />;
-  }
-
-  if (pathname === '/how-it-works') {
-    return <HowItWorksPage />;
-  }
-
-  if (pathname === '/safety') {
-    return <SafetyPage />;
-  }
-
-  if (pathname === '/community-rules') {
-    return <CommunityRulesPage />;
-  }
-
-  if (pathname === '/privacy') {
-    return <PrivacyPage />;
-  }
-
-  if (pathname === '/terms') {
-    return <TermsPage />;
-  }
-
-  if (pathname === '/cookies') {
-    return <CookiesPage />;
-  }
-
-  if (pathname === '/support') {
-    return <SupportPage />;
-  }
-
-  if (pathname === '/feedback') {
-    return <FeedbackPage />;
-  }
-
-  return <NotFoundPage />;
+  return <Suspense fallback={<RouteFallback />}>{page}</Suspense>;
 }
 
 export default function App() {

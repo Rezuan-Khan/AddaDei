@@ -14,7 +14,15 @@ export async function ensureAnonymousSession(): Promise<{ userId: string } | { e
   try {
     const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
     if (!sessionError && sessionData.session?.user?.id) {
-      return { userId: sessionData.session.user.id };
+      const expiresAtMs = (sessionData.session.expires_at ?? 0) * 1000;
+      const isExpired = expiresAtMs > 0 && expiresAtMs <= Date.now() + 5_000;
+      if (!isExpired) {
+        return { userId: sessionData.session.user.id };
+      }
+      const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
+      if (!refreshError && refreshed.session?.user?.id) {
+        return { userId: refreshed.session.user.id };
+      }
     }
 
     const { data, error } = await supabase.auth.signInAnonymously();

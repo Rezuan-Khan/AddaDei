@@ -38,12 +38,12 @@ export function WaitingScreen({
         className="h-28 w-44 sm:h-32 sm:w-52"
         label="Looking for a match: two tea cups sliding together and clinking"
       />
-      <h2
+      <h1
         aria-live="polite"
         className="mt-5 m-0 font-display text-2xl font-bold tracking-tight text-balance text-ink sm:text-[26px]"
       >
         {reconnecting ? 'Reconnecting…' : stillLooking ? 'Still looking...' : 'Finding someone…'}
-      </h2>
+      </h1>
       <p className="mt-2 m-0 text-sm text-muted">
         {region === 'bd' ? 'Only Bangladesh' : 'Anyone worldwide'}
       </p>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { ArrowDown, ArrowLeft, Ban, Flag, MoreVertical, X } from 'lucide-react';
 import {
@@ -72,6 +72,36 @@ import { ensureAnonymousSession, fetchCountryCodeOnce, supabase } from '@/src/li
 type ChatPhase = 'gate' | 'waiting' | 'active' | 'ended';
 
 const RECENT_REPORT_WINDOW_MS = 60_000;
+const PARTNER_TYPING_SAFETY_MS = 5_000;
+
+interface TypingStore {
+  getSnapshot: () => boolean;
+  subscribe: (listener: () => void) => () => void;
+  set: (next: boolean) => void;
+}
+
+function PartnerStatusHeading({
+  ended,
+  store,
+}: {
+  ended: boolean;
+  store: TypingStore;
+}) {
+  const partnerTyping = useSyncExternalStore(store.subscribe, store.getSnapshot, () => false);
+  return (
+    <h1 className="m-0 truncate font-display text-[15px] font-bold leading-tight text-ink">
+      {ended ? 'Chat ended' : partnerTyping ? 'Stranger is typing…' : 'Connected'}
+    </h1>
+  );
+}
+
+function PartnerTypingIndicator({ store }: { store: TypingStore }) {
+  const partnerTyping = useSyncExternalStore(store.subscribe, store.getSnapshot, () => false);
+  if (!partnerTyping) {
+    return null;
+  }
+  return <TypingIndicator />;
+}
 
 function createClientMessageId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -160,7 +190,6 @@ export function ChatPage() {
   const [remainingSavesToday, setRemainingSavesToday] = useState<number>(() =>
     getRemainingSavesToday(),
   );
-  const [partnerTyping, setPartnerTyping] = useState(false);
   const [openPickerMessageId, setOpenPickerMessageId] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<ReplyReference | null>(null);
   const [replyFocusSignal, setReplyFocusSignal] = useState(0);
@@ -172,6 +201,7 @@ export function ChatPage() {
   );
 
   const myUserIdRef = useRef<string | null>(null);
+  const tabIdRef = useRef<string>(createClientMessageId().slice(0, 8));
   const partnerUserIdRef = useRef<string | null>(null);
   const partnerPresentOnceRef = useRef(false);
   const roomIdRef = useRef<string | null>(null);
@@ -190,6 +220,26 @@ export function ChatPage() {
   const partnerTypingTimerRef = useRef<number | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const lastTypingEmitAtRef = useRef(0);
+  const typingStore = useMemo<TypingStore>(() => {
+    let typing = false;
+    const listeners = new Set<() => void>();
+    return {
+      getSnapshot: () => typing,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      set: (next: boolean) => {
+        if (typing === next) {
+          return;
+        }
+        typing = next;
+        listeners.forEach((listener) => listener());
+      },
+    };
+  }, []);
   const pendingSeenIdRef = useRef<string | null>(null);
   const lastSeenSentRef = useRef<string | null>(null);
   const seenBatchTimerRef = useRef<number | null>(null);
@@ -355,8 +405,8 @@ export function ChatPage() {
       window.clearTimeout(partnerTypingTimerRef.current);
       partnerTypingTimerRef.current = null;
     }
-    setPartnerTyping(false);
-  }, []);
+    typingStore.set(false);
+  }, [typingStore]);
 
   const clearHighlightTimer = useCallback(() => {
     if (highlightTimerRef.current !== null) {
@@ -391,14 +441,45 @@ export function ChatPage() {
     }
     pendingSeenIdRef.current = null;
     const activeChannel = channelRef.current;
+    const activeRoomId = roomIdRef.current;
+    const shouldSendTypingFalse = notifyLeave && lastTypingEmitAtRef.current > 0;
+    lastTypingEmitAtRef.current = 0;
     channelRef.current = null;
     if (activeChannel) {
       if (notifyLeave) {
-        void activeChannel.send({
-          type: 'broadcast',
-          event: 'leave',
-          payload: {},
-        });
+        let removed = false;
+        const removeOnce = () => {
+          if (removed) {
+            return;
+          }
+          removed = true;
+          void supabase.removeChannel(activeChannel);
+        };
+        const fallback = window.setTimeout(removeOnce, 220);
+        if (shouldSendTypingFalse) {
+          void activeChannel.send({
+            type: 'broadcast',
+            event: 'typing',
+            payload: { typing: false, roomId: activeRoomId },
+          });
+        }
+        void activeChannel
+          .send({
+            type: 'broadcast',
+            event: 'leave',
+            payload: {},
+          })
+          .then(
+            () => {
+              window.clearTimeout(fallback);
+              removeOnce();
+            },
+            () => {
+              window.clearTimeout(fallback);
+              removeOnce();
+            },
+          );
+        return;
       }
       void supabase.removeChannel(activeChannel);
     }
@@ -534,9 +615,9 @@ export function ChatPage() {
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [openPickerMessageId]);
 
-  const startWaitingRef = useRef<(chosenRegion: RegionPreference, notice?: string | null) => void>(
-    () => undefined,
-  );
+  const startWaitingRef = useRef<
+    (chosenRegion: RegionPreference, notice?: string | null, initialDelayMs?: number) => void
+  >(() => undefined);
 
   const joinRoom = useCallback(
     (matchedRoomId: string, myUserId: string) => {
@@ -554,7 +635,9 @@ export function ChatPage() {
       seenIncomingIdsRef.current.clear();
       sentTimestampsRef.current = [];
       lastSentAtRef.current = 0;
+      lastTypingEmitAtRef.current = 0;
       lastRoomIdForReportRef.current = matchedRoomId;
+      roomIdRef.current = matchedRoomId;
 
       setRoomId(matchedRoomId);
       setPartnerCountry(null);
@@ -588,10 +671,11 @@ export function ChatPage() {
         });
       };
 
+      const myPresenceKey = `${myUserId}:${tabIdRef.current}`;
       const channel = supabase.channel(`room:${matchedRoomId}`, {
         config: {
           broadcast: { self: false, ack: false },
-          presence: { key: myUserId },
+          presence: { key: myPresenceKey },
         },
       });
       channelRef.current = channel;
@@ -605,7 +689,11 @@ export function ChatPage() {
         if (remoteId && remoteId !== myUserId) {
           if (isUserBlocked(remoteId)) {
             teardownChannel(true);
-            startWaitingRef.current(regionRef.current, 'Finding someone else…');
+            startWaitingRef.current(
+              regionRef.current,
+              'Skipped a blocked user. Still looking…',
+              5000,
+            );
             return;
           }
           partnerUserIdRef.current = remoteId;
@@ -633,6 +721,8 @@ export function ChatPage() {
           seenIncomingIdsRef.current.add(msgId);
         }
 
+        clearPartnerTypingTimer();
+
         // Apply browser safety filters on receive as well.
         if (matchesWordList(rawText, DEFAULT_WORD_LIST.severe)) {
           return;
@@ -640,7 +730,6 @@ export function ChatPage() {
         const maskedResult = maskContactInfo(rawText);
         const mildFlagged = Boolean(matchesWordList(maskedResult.text, DEFAULT_WORD_LIST.mild));
         const incomingReply = sanitizeReplyReference(payload?.replyTo, true);
-        clearPartnerTypingTimer();
 
         const incoming: ChatMessage = {
           id: msgId,
@@ -674,7 +763,18 @@ export function ChatPage() {
       });
 
       channel.on('broadcast', { event: 'typing' }, ({ payload }) => {
-        if (channelRef.current !== channel || phaseRef.current !== 'active') {
+        if (
+          channelRef.current !== channel ||
+          roomIdRef.current !== matchedRoomId ||
+          phaseRef.current !== 'active'
+        ) {
+          return;
+        }
+        if (
+          typeof payload?.roomId === 'string' &&
+          payload.roomId.length > 0 &&
+          payload.roomId !== matchedRoomId
+        ) {
           return;
         }
         const isTyping = Boolean(payload?.typing);
@@ -682,13 +782,15 @@ export function ChatPage() {
           window.clearTimeout(partnerTypingTimerRef.current);
           partnerTypingTimerRef.current = null;
         }
-        setPartnerTyping(isTyping);
-        if (isTyping) {
-          partnerTypingTimerRef.current = window.setTimeout(() => {
-            setPartnerTyping(false);
-            partnerTypingTimerRef.current = null;
-          }, 4000);
+        if (!isTyping) {
+          typingStore.set(false);
+          return;
         }
+        typingStore.set(true);
+        partnerTypingTimerRef.current = window.setTimeout(() => {
+          partnerTypingTimerRef.current = null;
+          typingStore.set(false);
+        }, PARTNER_TYPING_SAFETY_MS);
       });
 
       channel.on('broadcast', { event: 'seen' }, ({ payload }) => {
@@ -732,14 +834,19 @@ export function ChatPage() {
         endRoomByPartner();
       });
 
+      const isOtherPresenceKey = (key: string) =>
+        Boolean(key) && key !== myUserId && !key.startsWith(`${myUserId}:`);
+
       channel.on('presence', { event: 'sync' }, () => {
         if (channelRef.current !== channel || phaseRef.current !== 'active') {
           return;
         }
         const state = channel.presenceState();
-        const hasOther = Object.keys(state).some((key) => key !== myUserId);
+        const hasOther = Object.keys(state).some(isOtherPresenceKey);
         if (hasOther) {
           partnerPresentOnceRef.current = true;
+        } else if (partnerPresentOnceRef.current) {
+          clearPartnerTypingTimer();
         }
       });
 
@@ -747,21 +854,27 @@ export function ChatPage() {
         if (channelRef.current !== channel || phaseRef.current !== 'active') {
           return;
         }
-        if (key && key !== myUserId) {
+        if (isOtherPresenceKey(key)) {
           partnerPresentOnceRef.current = true;
           sendHello(channel);
         }
       });
 
-      channel.on('presence', { event: 'leave' }, ({ key }) => {
+      channel.on('presence', { event: 'leave' }, ({ key, currentPresences }) => {
         if (channelRef.current !== channel || phaseRef.current !== 'active') {
           return;
         }
-        if (key && key !== myUserId) {
+        if (isOtherPresenceKey(key)) {
           const state = channel.presenceState();
-          const stillPresent = Object.keys(state).some((k) => k !== myUserId);
-          if (!stillPresent && partnerPresentOnceRef.current) {
-            endRoomByPartner();
+          const hasLeftKeyStill = Array.isArray(currentPresences) && currentPresences.length > 0;
+          const stillPresent =
+            hasLeftKeyStill ||
+            Object.keys(state).some((k) => k !== key && isOtherPresenceKey(k));
+          if (!stillPresent) {
+            clearPartnerTypingTimer();
+            if (partnerPresentOnceRef.current) {
+              endRoomByPartner();
+            }
           }
         }
       });
@@ -779,6 +892,9 @@ export function ChatPage() {
           sendHello(channel);
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           setReconnecting(true);
+        } else if (status === 'CLOSED') {
+          setReconnecting(true);
+          setErrorBanner('Connection closed. Tap Next to start a new chat.');
         }
       });
     },
@@ -792,11 +908,12 @@ export function ChatPage() {
       scrollToBottom,
       stopPolling,
       teardownChannel,
+      typingStore,
     ],
   );
 
   const startWaiting = useCallback(
-    (chosenRegion: RegionPreference, notice: string | null = null) => {
+    (chosenRegion: RegionPreference, notice: string | null = null, initialDelayMs = 0) => {
       stopPolling();
       teardownChannel(false);
       clearConfirmNext();
@@ -804,6 +921,7 @@ export function ChatPage() {
       clearPartnerTypingTimer();
       clearHighlightTimer();
       clearRecentReportWindow();
+      lastTypingEmitAtRef.current = 0;
 
       setSubmittingGate(true);
       setErrorBanner(null);
@@ -843,23 +961,30 @@ export function ChatPage() {
             return;
           }
           const scope = regionRef.current === 'bd' ? 'bd' : 'world';
-          const { data, error } = await supabase.rpc('find_match', {
-            p_scope: scope,
-            p_country: detectedCountryRef.current,
-          });
+          try {
+            const { data, error } = await supabase.rpc('find_match', {
+              p_scope: scope,
+              p_country: detectedCountryRef.current,
+            });
 
-          if (matchLoopIdRef.current !== loopId || phaseRef.current !== 'waiting') {
-            return;
-          }
-
-          if (error) {
-            setReconnecting(true);
-          } else {
-            setReconnecting(false);
-            if (typeof data === 'string' && data.length > 0) {
-              joinRoom(data, authResult.userId);
+            if (matchLoopIdRef.current !== loopId || phaseRef.current !== 'waiting') {
               return;
             }
+
+            if (error) {
+              setReconnecting(true);
+            } else {
+              setReconnecting(false);
+              if (typeof data === 'string' && data.length > 0) {
+                joinRoom(data, authResult.userId);
+                return;
+              }
+            }
+          } catch {
+            if (matchLoopIdRef.current !== loopId || phaseRef.current !== 'waiting') {
+              return;
+            }
+            setReconnecting(true);
           }
 
           pollTimerRef.current = window.setTimeout(() => {
@@ -867,7 +992,13 @@ export function ChatPage() {
           }, MATCH_POLL_INTERVAL_MS);
         };
 
-        void pollOnce();
+        if (initialDelayMs > 0) {
+          pollTimerRef.current = window.setTimeout(() => {
+            void pollOnce();
+          }, initialDelayMs);
+        } else {
+          void pollOnce();
+        }
       };
 
       void runAuthAndPoll();
@@ -938,21 +1069,30 @@ export function ChatPage() {
   }, [draft, phase]);
 
   const handleTypingChange = useCallback((isTyping: boolean) => {
-    if (phaseRef.current !== 'active' || !channelRef.current) {
+    const activeChannel = channelRef.current;
+    const activeRoomId = roomIdRef.current;
+    if (phaseRef.current !== 'active' || !activeChannel || !activeRoomId) {
+      return;
+    }
+    if (!isTyping) {
+      // Never throttle typing:false so rapid send/clear/blur/idle always hides the indicator.
+      lastTypingEmitAtRef.current = 0;
+      void activeChannel.send({
+        type: 'broadcast',
+        event: 'typing',
+        payload: { typing: false, roomId: activeRoomId },
+      });
       return;
     }
     const now = Date.now();
-    if (isTyping && now - lastTypingEmitAtRef.current < TYPING_THROTTLE_MS) {
-      return;
-    }
-    if (!isTyping && now - lastTypingEmitAtRef.current < 300) {
+    if (now - lastTypingEmitAtRef.current < TYPING_THROTTLE_MS) {
       return;
     }
     lastTypingEmitAtRef.current = now;
-    void channelRef.current.send({
+    void activeChannel.send({
       type: 'broadcast',
       event: 'typing',
-      payload: { typing: isTyping },
+      payload: { typing: true, roomId: activeRoomId },
     });
   }, []);
 
@@ -1130,15 +1270,28 @@ export function ChatPage() {
       ? [...last50, { id: 'reporter_note', sender: 'system', text: note, sentAt: Date.now() }]
       : last50;
 
-    const { error } = await supabase.from('reports').insert({
-      room_id: targetRoomId,
-      reason: reason.slice(0, 40),
-      messages: payloadMessages,
-    });
+    try {
+      const { error } = await supabase.from('reports').insert({
+        room_id: targetRoomId,
+        reason: reason.slice(0, 40),
+        messages: payloadMessages,
+      });
 
-    setReportSubmitting(false);
-    if (error) {
-      setReportError('Could not submit your report. Please try again.');
+      setReportSubmitting(false);
+      if (error) {
+        const msg = (error.message || '').toLowerCase();
+        if (error.code === '42501' || msg.includes('jwt') || msg.includes('auth')) {
+          setReportError('Your session expired. Please return to chat and try again.');
+        } else if (msg.includes('rate') || msg.includes('429')) {
+          setReportError('Too many reports right now. Please wait a moment and try again.');
+        } else {
+          setReportError('Could not submit your report. Please try again.');
+        }
+        return;
+      }
+    } catch {
+      setReportSubmitting(false);
+      setReportError('Network error while submitting report. Check your connection and try again.');
       return;
     }
 
@@ -1376,13 +1529,7 @@ export function ChatPage() {
               <>
                 <OverlappingCupsMark className="h-7 w-9 shrink-0" />
                 <div className="min-w-0">
-                  <h1 className="m-0 truncate font-display text-[15px] font-bold leading-tight text-ink">
-                    {phase === 'ended'
-                      ? 'Chat ended'
-                      : partnerTyping
-                        ? 'Stranger is typing…'
-                        : 'Connected'}
-                  </h1>
+                  <PartnerStatusHeading ended={phase === 'ended'} store={typingStore} />
                   {showDifferentCountry && partnerCountry && (
                     <p className="m-0 truncate text-xs leading-tight text-muted">
                       <span aria-hidden="true" className="mr-1">
@@ -1394,7 +1541,7 @@ export function ChatPage() {
                 </div>
               </>
             ) : (
-              <Link to="/" className="inline-flex items-center gap-2 no-underline">
+              <Link to="/" className="inline-flex min-h-[44px] items-center gap-2 pr-2 no-underline">
                 <AddaDeiLogo variant="badge" className="h-7 w-7 shrink-0" />
                 <span className="truncate font-display text-base font-bold text-ink">
                   Adda Dei
@@ -1632,7 +1779,7 @@ export function ChatPage() {
                 </button>
               )}
 
-              {phase === 'active' && partnerTyping && <TypingIndicator />}
+              {phase === 'active' && <PartnerTypingIndicator store={typingStore} />}
 
               {phase === 'active' ? (
                 <ChatComposer
@@ -1642,6 +1789,7 @@ export function ChatPage() {
                   inlineHint={draftBlockedHint}
                   replyTo={replyTo}
                   focusSignal={replyFocusSignal}
+                  roomKey={roomId}
                   placeholder={reconnecting ? 'Reconnecting…' : 'Type a message'}
                   onChange={setDraft}
                   onSend={handleSendMessage}

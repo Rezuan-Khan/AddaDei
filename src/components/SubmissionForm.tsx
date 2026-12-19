@@ -37,9 +37,9 @@ const TYPE_META: Record<
     messagePlaceholder:
       'Describe what happened, which device/browser you use, and any error text you saw.',
     buttonLabel: 'Send support message',
-    successTitle: 'Support message received',
+    successTitle: 'Thank you for your note',
     successBody:
-      'Your message has been received. If you left an email address, we can follow up there.',
+      'Adda Dei runs as a static site without a form backend. For anything urgent or needing a reply, email [CONTACT EMAIL].',
   },
   feature_request: {
     label: 'Feature request',
@@ -47,9 +47,9 @@ const TYPE_META: Record<
     messagePlaceholder:
       'Explain the idea and how it would make anonymous text-only adda better.',
     buttonLabel: 'Send request',
-    successTitle: 'Feature request received',
+    successTitle: 'Thank you for your idea',
     successBody:
-      'Thanks for sharing an idea while keeping Adda Dei simple and text-only.',
+      'Adda Dei runs as a static site without a form backend. To share a feature request directly, email [CONTACT EMAIL].',
   },
 };
 
@@ -263,7 +263,7 @@ export function SubmissionForm({
           maxLength={140}
           required
           placeholder={meta.subjectPlaceholder}
-          className="min-h-[44px] w-full rounded-xl border border-line-strong bg-canvas px-3.5 py-2.5 text-[15px] text-ink placeholder:text-muted/75"
+          className="min-h-[44px] w-full rounded-xl border border-line-strong bg-canvas px-3.5 py-2.5 text-base text-ink placeholder:text-muted/75"
         />
       </div>
 
@@ -282,7 +282,7 @@ export function SubmissionForm({
           maxLength={2000}
           required
           placeholder={meta.messagePlaceholder}
-          className="w-full resize-y rounded-xl border border-line-strong bg-canvas px-3.5 py-3 text-[15px] leading-relaxed text-ink placeholder:text-muted/75"
+          className="w-full resize-y rounded-xl border border-line-strong bg-canvas px-3.5 py-3 text-base leading-relaxed text-ink placeholder:text-muted/75"
         />
       </div>
 

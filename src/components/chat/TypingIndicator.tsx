@@ -10,7 +10,7 @@ export function TypingIndicator() {
         <span className="adda-typing-dot adda-typing-dot-2 h-1.5 w-1.5 rounded-full bg-muted" />
         <span className="adda-typing-dot adda-typing-dot-3 h-1.5 w-1.5 rounded-full bg-muted" />
       </span>
-      <span>Stranger is typing</span>
+      <span>Stranger is typing…</span>
     </div>
   );
 }

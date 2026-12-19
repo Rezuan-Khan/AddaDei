@@ -71,9 +71,9 @@ export function EntryGate({
       >
         <div>
           <AddaDeiLogo variant="badge" className="h-12 w-12" />
-          <h2 className="mt-4 m-0 font-display text-2xl font-bold tracking-tight text-balance text-ink sm:text-3xl">
+          <h1 className="mt-4 m-0 font-display text-2xl font-bold tracking-tight text-balance text-ink sm:text-3xl">
             Pull up a chair
-          </h2>
+          </h1>
           <p className="mt-2 m-0 text-[15px] leading-relaxed text-muted sm:text-base">
             Text-only, temporary, and anonymous. No signup required.
           </p>
@@ -196,7 +196,7 @@ export function EntryGate({
               <Link
                 to="/community-rules"
                 onClick={(e) => e.stopPropagation()}
-                className="font-semibold text-terracotta-text underline-offset-4 hover:underline"
+                className="inline-block py-3 -my-3 font-semibold text-terracotta-text underline-offset-4 hover:underline"
               >
                 community rules
               </Link>

@@ -214,8 +214,9 @@ export function BannedPage() {
                   role="status"
                   className="mt-5 rounded-xl border border-leaf/30 bg-leaf-soft px-4 py-3.5 text-sm font-medium text-leaf-text"
                 >
-                  Your appeal for <span className="font-mono font-semibold">{ban.banId}</span> has
-                  been received. A reviewer will look into it as soon as possible.
+                  Adda Dei runs as a static site without an appeal backend. To request a review for{' '}
+                  <span className="font-mono font-semibold">{ban.banId}</span>, email [CONTACT EMAIL]
+                  with your Ban ID and details.
                 </div>
               ) : (
                 <form onSubmit={handleSubmitAppeal} className="mt-5 space-y-4">
@@ -232,7 +233,7 @@ export function BannedPage() {
                       value={banIdInput}
                       onChange={(e) => setBanIdInput(e.target.value)}
                       required
-                      className="block min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3.5 py-2 font-mono text-sm text-ink focus:border-marigold focus:ring-2 focus:ring-[var(--focus-ring)] focus:outline-none"
+                      className="block min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3.5 py-2 font-mono text-base text-ink focus:border-marigold focus:ring-2 focus:ring-[var(--focus-ring)] focus:outline-none"
                     />
                   </div>
 
@@ -251,7 +252,7 @@ export function BannedPage() {
                       onChange={(e) => setMessage(e.target.value)}
                       required
                       placeholder="Explain clearly why you believe this restriction should be lifted…"
-                      className="block w-full resize-y rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-[15px] leading-relaxed text-ink placeholder:text-muted/80 focus:border-marigold focus:ring-2 focus:ring-[var(--focus-ring)] focus:outline-none"
+                      className="block w-full resize-y rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-base leading-relaxed text-ink placeholder:text-muted/80 focus:border-marigold focus:ring-2 focus:ring-[var(--focus-ring)] focus:outline-none"
                     />
                     <p className="mt-1 m-0 text-right text-xs tabular-nums text-muted">
                       {message.length} / {MAX_APPEAL_LENGTH}
@@ -272,7 +273,7 @@ export function BannedPage() {
                       value={contactEmail}
                       onChange={(e) => setContactEmail(e.target.value)}
                       placeholder="you@example.com"
-                      className="block min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3.5 py-2 text-[15px] text-ink placeholder:text-muted/80 focus:border-marigold focus:ring-2 focus:ring-[var(--focus-ring)] focus:outline-none"
+                      className="block min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3.5 py-2 text-base text-ink placeholder:text-muted/80 focus:border-marigold focus:ring-2 focus:ring-[var(--focus-ring)] focus:outline-none"
                     />
                   </div>
 

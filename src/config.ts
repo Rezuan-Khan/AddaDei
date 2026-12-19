@@ -1,3 +1,6 @@
+// Single source of truth for the public production domain (no trailing slash).
+export const SITE_URL = 'https://addadei.com';
+
 // Public Supabase project connection constants (anon key is safe for browsers with RLS enabled).
 export const SUPABASE_URL = 'https://feknewyuoxqmvndvokmt.supabase.co';
 export const SUPABASE_ANON_KEY =
