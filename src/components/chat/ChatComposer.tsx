@@ -5,8 +5,12 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { ArrowUp } from 'lucide-react';
-import { MAX_MESSAGE_LENGTH, type DraftMetrics } from '@/shared/chat-types';
+import { ArrowUp, X } from 'lucide-react';
+import {
+  MAX_MESSAGE_LENGTH,
+  type DraftMetrics,
+  type ReplyReference,
+} from '@/shared/chat-types';
 
 interface ChatComposerProps {
   value: string;
@@ -14,9 +18,12 @@ interface ChatComposerProps {
   confirmNextArmed: boolean;
   placeholder?: string;
   inlineHint?: string | null;
+  replyTo?: ReplyReference | null;
+  focusSignal?: number;
   onChange: (value: string) => void;
   onSend: (metrics: DraftMetrics) => void;
   onNextTap: () => void;
+  onCancelReply?: () => void;
   onTypingChange?: (isTyping: boolean) => void;
   onFocusInput?: () => void;
 }
@@ -27,9 +34,12 @@ export function ChatComposer({
   confirmNextArmed,
   placeholder = 'Type a message',
   inlineHint = null,
+  replyTo = null,
+  focusSignal = 0,
   onChange,
   onSend,
   onNextTap,
+  onCancelReply,
   onTypingChange,
   onFocusInput,
 }: ChatComposerProps) {
@@ -69,6 +79,14 @@ export function ChatComposer({
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
   }, [value]);
+
+  useEffect(() => {
+    if (focusSignal > 0 && !disabled) {
+      window.requestAnimationFrame(() => {
+        textareaRef.current?.focus({ preventScroll: true });
+      });
+    }
+  }, [focusSignal, disabled]);
 
   useEffect(() => {
     if (value.length === 0) {
@@ -194,68 +212,95 @@ export function ChatComposer({
       )}
 
       <div
-        className={`relative flex items-end gap-1.5 rounded-[28px] border bg-surface p-1.5 transition-colors ${
+        className={`relative flex flex-col rounded-[28px] border bg-surface transition-colors ${
           inlineHint
             ? 'border-terracotta'
             : 'border-line focus-within:border-marigold'
         }`}
       >
-        <div className="relative shrink-0">
-          {confirmNextArmed && (
-            <div
-              role="tooltip"
-              className="pointer-events-none absolute bottom-full left-0 z-20 mb-2 whitespace-nowrap rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink shadow-[var(--shadow-soft)]"
-            >
-              Tap again to skip
+        {replyTo && (
+          <div className="flex items-center justify-between gap-2 border-b border-line px-3 pt-2 pb-1.5">
+            <div className="min-w-0 flex-1 border-l-2 border-marigold pl-2.5">
+              <p className="m-0 text-xs font-semibold text-ink">
+                {replyTo.from === 'me' ? 'You' : 'Stranger'}
+              </p>
+              <p className="m-0 truncate text-xs text-muted">{replyTo.snippet}</p>
             </div>
-          )}
-          <button
-            type="button"
-            onClick={onNextTap}
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onCancelReply?.();
+                window.requestAnimationFrame(() => {
+                  textareaRef.current?.focus({ preventScroll: true });
+                });
+              }}
+              aria-label="Cancel reply"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        <div className="flex items-end gap-1.5 p-1.5">
+          <div className="relative shrink-0">
+            {confirmNextArmed && (
+              <div
+                role="tooltip"
+                className="pointer-events-none absolute bottom-full left-0 z-20 mb-2 whitespace-nowrap rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink shadow-[var(--shadow-soft)]"
+              >
+                Tap again to skip
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onNextTap}
+              disabled={disabled}
+              aria-live="polite"
+              aria-label={confirmNextArmed ? 'Sure? Tap again to skip' : 'Next stranger'}
+              className={`inline-flex h-11 min-w-[60px] items-center justify-center rounded-full px-3.5 text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+                confirmNextArmed
+                  ? 'bg-[var(--terracotta-solid)] text-[#FFFDF8] hover:bg-terracotta-hover'
+                  : 'bg-canvas-subtle text-ink hover:bg-surface-hover'
+              }`}
+            >
+              {confirmNextArmed ? 'Sure?' : 'Next'}
+            </button>
+          </div>
+
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={value}
             disabled={disabled}
-            aria-live="polite"
-            aria-label={confirmNextArmed ? 'Sure? Tap again to skip' : 'Next stranger'}
-            className={`inline-flex h-11 min-w-[60px] items-center justify-center rounded-full px-3.5 text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
-              confirmNextArmed
-                ? 'bg-[var(--terracotta-solid)] text-[#FFFDF8] hover:bg-terracotta-hover'
-                : 'bg-canvas-subtle text-ink hover:bg-surface-hover'
-            }`}
+            maxLength={MAX_MESSAGE_LENGTH}
+            placeholder={placeholder}
+            aria-label="Message"
+            aria-invalid={Boolean(inlineHint)}
+            enterKeyHint="send"
+            onChange={(e) => handleChange(e.target.value)}
+            onPaste={handlePaste}
+            onKeyDown={handleKeyDown}
+            onFocus={onFocusInput}
+            className="block max-h-[128px] min-h-[44px] min-w-0 flex-1 resize-none border-0 bg-transparent px-2 py-2.5 text-[16px] leading-snug text-ink placeholder:text-muted/80 focus:outline-none disabled:opacity-60"
+          />
+
+          <button
+            type="submit"
+            disabled={!canSend}
+            onMouseDown={(e) => {
+              // Keep focus inside the input when tapping Send on desktop/touch.
+              if (canSend) {
+                e.preventDefault();
+              }
+            }}
+            aria-label="Send message"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-marigold text-marigold-ink transition-colors hover:bg-marigold-hover disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
           >
-            {confirmNextArmed ? 'Sure?' : 'Next'}
+            <ArrowUp className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
           </button>
         </div>
-
-        <textarea
-          ref={textareaRef}
-          rows={1}
-          value={value}
-          disabled={disabled}
-          maxLength={MAX_MESSAGE_LENGTH}
-          placeholder={placeholder}
-          aria-label="Message"
-          aria-invalid={Boolean(inlineHint)}
-          enterKeyHint="send"
-          onChange={(e) => handleChange(e.target.value)}
-          onPaste={handlePaste}
-          onKeyDown={handleKeyDown}
-          onFocus={onFocusInput}
-          className="block max-h-[128px] min-h-[44px] min-w-0 flex-1 resize-none border-0 bg-transparent px-2 py-2.5 text-[16px] leading-snug text-ink placeholder:text-muted/80 focus:outline-none disabled:opacity-60"
-        />
-
-        <button
-          type="submit"
-          disabled={!canSend}
-          onMouseDown={(e) => {
-            // Keep focus inside the input when tapping Send on desktop/touch.
-            if (canSend) {
-              e.preventDefault();
-            }
-          }}
-          aria-label="Send message"
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-marigold text-marigold-ink transition-colors hover:bg-marigold-hover disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-        >
-          <ArrowUp className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
-        </button>
       </div>
     </form>
   );

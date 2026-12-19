@@ -13,11 +13,13 @@ import {
   buildCountryInfo,
   isAllowedReaction,
   isValidCountryCode,
+  truncateReplySnippet,
   type ChatMessage,
   type CountryInfo,
   type DraftMetrics,
   type ReactionEmoji,
   type RegionPreference,
+  type ReplyReference,
   type ReportReason,
 } from '@/shared/chat-types';
 import {
@@ -78,6 +80,36 @@ function createClientMessageId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function sanitizeReplyReference(raw: unknown, flipFrom: boolean): ReplyReference | undefined {
+  if (!raw || typeof raw !== 'object') {
+    return undefined;
+  }
+  const obj = raw as { id?: unknown; from?: unknown; snippet?: unknown };
+  if (typeof obj.id !== 'string') {
+    return undefined;
+  }
+  const id = obj.id.trim();
+  if (!id || id.length > 64) {
+    return undefined;
+  }
+  if (obj.from !== 'me' && obj.from !== 'stranger') {
+    return undefined;
+  }
+  if (typeof obj.snippet !== 'string') {
+    return undefined;
+  }
+  const masked = maskContactInfo(obj.snippet).text;
+  if (matchesWordList(masked, DEFAULT_WORD_LIST.severe)) {
+    return undefined;
+  }
+  const snippet = truncateReplySnippet(masked);
+  if (!snippet) {
+    return undefined;
+  }
+  const from: 'me' | 'stranger' = flipFrom ? (obj.from === 'me' ? 'stranger' : 'me') : obj.from;
+  return { id, from, snippet };
+}
+
 export function ChatPage() {
   const { navigate } = useRouter();
   const initialGate = useMemo(() => loadGatePref(), []);
@@ -130,6 +162,9 @@ export function ChatPage() {
   );
   const [partnerTyping, setPartnerTyping] = useState(false);
   const [openPickerMessageId, setOpenPickerMessageId] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<ReplyReference | null>(null);
+  const [replyFocusSignal, setReplyFocusSignal] = useState(0);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [settings, setSettings] = useState<ChatSettings>(() => loadSettings());
   const [notificationSupport, setNotificationSupport] = useState<NotificationSupport>(() =>
@@ -153,6 +188,7 @@ export function ChatPage() {
   const saveNoticeTimerRef = useRef<number | null>(null);
   const recentReportTimerRef = useRef<number | null>(null);
   const partnerTypingTimerRef = useRef<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   const lastTypingEmitAtRef = useRef(0);
   const pendingSeenIdRef = useRef<string | null>(null);
   const lastSeenSentRef = useRef<string | null>(null);
@@ -322,6 +358,14 @@ export function ChatPage() {
     setPartnerTyping(false);
   }, []);
 
+  const clearHighlightTimer = useCallback(() => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    setHighlightedMessageId(null);
+  }, []);
+
   const stopPolling = useCallback(() => {
     matchLoopIdRef.current += 1;
     if (pollTimerRef.current !== null) {
@@ -381,6 +425,8 @@ export function ChatPage() {
     }
     clearConfirmNext();
     clearPartnerTypingTimer();
+    clearHighlightTimer();
+    setReplyTo(null);
     setLeaveSheetOpen(false);
     setOpenPickerMessageId(null);
     lastRoomIdForReportRef.current = roomIdRef.current;
@@ -394,7 +440,7 @@ export function ChatPage() {
     phaseRef.current = 'ended';
     setPhase('ended');
     window.requestAnimationFrame(() => scrollToBottom(true));
-  }, [clearConfirmNext, clearPartnerTypingTimer, clearRecentReportWindow, scrollToBottom, teardownChannel]);
+  }, [clearConfirmNext, clearHighlightTimer, clearPartnerTypingTimer, clearRecentReportWindow, scrollToBottom, teardownChannel]);
 
   const queueSeenBroadcast = useCallback((messageId: string) => {
     if (phaseRef.current !== 'active' || !channelRef.current) {
@@ -500,6 +546,7 @@ export function ChatPage() {
       clearMaskedHint();
       clearRecentReportWindow();
       clearPartnerTypingTimer();
+      clearHighlightTimer();
 
       partnerUserIdRef.current = null;
       partnerPresentOnceRef.current = false;
@@ -514,6 +561,7 @@ export function ChatPage() {
       setMessages([]);
       setSeenUpToId(null);
       setDraft('');
+      setReplyTo(null);
       setErrorBanner(null);
       setGateNotice(null);
       setWaitingNotice(null);
@@ -591,6 +639,7 @@ export function ChatPage() {
         }
         const maskedResult = maskContactInfo(rawText);
         const mildFlagged = Boolean(matchesWordList(maskedResult.text, DEFAULT_WORD_LIST.mild));
+        const incomingReply = sanitizeReplyReference(payload?.replyTo, true);
         clearPartnerTypingTimer();
 
         const incoming: ChatMessage = {
@@ -601,6 +650,7 @@ export function ChatPage() {
           reactions: { mine: null, stranger: null },
           masked: maskedResult.masked,
           mildFlagged,
+          ...(incomingReply ? { replyTo: incomingReply } : {}),
         };
 
         setMessages((prev) => {
@@ -734,6 +784,7 @@ export function ChatPage() {
     },
     [
       clearConfirmNext,
+      clearHighlightTimer,
       clearMaskedHint,
       clearPartnerTypingTimer,
       clearRecentReportWindow,
@@ -751,6 +802,7 @@ export function ChatPage() {
       clearConfirmNext();
       clearMaskedHint();
       clearPartnerTypingTimer();
+      clearHighlightTimer();
       clearRecentReportWindow();
 
       setSubmittingGate(true);
@@ -762,6 +814,7 @@ export function ChatPage() {
       setMessages([]);
       setSeenUpToId(null);
       setDraft('');
+      setReplyTo(null);
       setReconnecting(false);
       setOpenPickerMessageId(null);
 
@@ -821,6 +874,7 @@ export function ChatPage() {
     },
     [
       clearConfirmNext,
+      clearHighlightTimer,
       clearMaskedHint,
       clearPartnerTypingTimer,
       clearRecentReportWindow,
@@ -852,6 +906,7 @@ export function ChatPage() {
       clearConfirmNext();
       clearMaskedHint();
       clearPartnerTypingTimer();
+      clearHighlightTimer();
       clearRecentReportWindow();
       if (saveNoticeTimerRef.current !== null) {
         window.clearTimeout(saveNoticeTimerRef.current);
@@ -865,6 +920,7 @@ export function ChatPage() {
   }, [
     cancelServerWait,
     clearConfirmNext,
+    clearHighlightTimer,
     clearMaskedHint,
     clearPartnerTypingTimer,
     clearRecentReportWindow,
@@ -945,6 +1001,11 @@ export function ChatPage() {
         setOpenPickerMessageId(null);
         return;
       }
+      if (replyTo) {
+        event.preventDefault();
+        setReplyTo(null);
+        return;
+      }
       if (phaseRef.current === 'active') {
         event.preventDefault();
         handleNextTap();
@@ -959,6 +1020,7 @@ export function ChatPage() {
     leaveSheetOpen,
     menuOpen,
     openPickerMessageId,
+    replyTo,
     reportSheetOpen,
     saveConfirmOpen,
     savedChatsOpen,
@@ -992,6 +1054,7 @@ export function ChatPage() {
     clearConfirmNext();
     clearMaskedHint();
     clearPartnerTypingTimer();
+    clearHighlightTimer();
     clearRecentReportWindow();
     stopPolling();
     if (phaseRef.current === 'waiting') {
@@ -1004,6 +1067,7 @@ export function ChatPage() {
     setSeenUpToId(null);
     setPartnerCountry(null);
     setDraft('');
+    setReplyTo(null);
     setErrorBanner(null);
     setWaitingNotice(null);
     setReconnecting(false);
@@ -1051,6 +1115,15 @@ export function ChatPage() {
       sender: m.sender,
       text: m.text,
       sentAt: m.sentAt,
+      ...(m.replyTo
+        ? {
+            replyTo: {
+              id: m.replyTo.id,
+              from: m.replyTo.from,
+              snippet: truncateReplySnippet(m.replyTo.snippet),
+            },
+          }
+        : {}),
     }));
 
     const payloadMessages = note
@@ -1124,6 +1197,7 @@ export function ChatPage() {
     lastSentAtRef.current = now;
     sentTimestampsRef.current = [...recentWindow, now];
 
+    const outgoingReply = replyTo ? sanitizeReplyReference(replyTo, false) : undefined;
     const outgoing: ChatMessage = {
       id: messageId,
       clientMessageId: messageId,
@@ -1133,9 +1207,11 @@ export function ChatPage() {
       reactions: { mine: null, stranger: null },
       masked: maskedResult.masked,
       mildFlagged,
+      ...(outgoingReply ? { replyTo: outgoingReply } : {}),
     };
 
     setDraft('');
+    setReplyTo(null);
     setErrorBanner(null);
     setOpenPickerMessageId(null);
     setMessages((prev) => [...prev, outgoing].slice(-MAX_ROOM_MESSAGES));
@@ -1155,9 +1231,65 @@ export function ChatPage() {
     void channelRef.current.send({
       type: 'broadcast',
       event: 'msg',
-      payload: { id: messageId, text: maskedResult.text },
+      payload: {
+        id: messageId,
+        text: maskedResult.text,
+        ...(outgoingReply ? { replyTo: outgoingReply } : {}),
+      },
     });
   };
+
+  const handleStartReply = useCallback((targetMessage: ChatMessage) => {
+    if (phaseRef.current !== 'active' || targetMessage.pending) {
+      return;
+    }
+    const cleanReply = sanitizeReplyReference(
+      {
+        id: targetMessage.id,
+        from: targetMessage.sender,
+        snippet: targetMessage.text,
+      },
+      false,
+    );
+    if (!cleanReply) {
+      return;
+    }
+    setOpenPickerMessageId(null);
+    setReplyTo(cleanReply);
+    setReplyFocusSignal((prev) => prev + 1);
+  }, []);
+
+  const handleJumpToMessage = useCallback((targetMessageId: string) => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    const nodes = container.querySelectorAll<HTMLElement>('[data-message-id]');
+    let found: HTMLElement | null = null;
+    for (const node of nodes) {
+      if (node.getAttribute('data-message-id') === targetMessageId) {
+        found = node;
+        break;
+      }
+    }
+    if (!found) {
+      return;
+    }
+    const prefersReduced =
+      window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    found.scrollIntoView({
+      behavior: prefersReduced ? 'auto' : 'smooth',
+      block: 'center',
+    });
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    setHighlightedMessageId(targetMessageId);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMessageId(null);
+      highlightTimerRef.current = null;
+    }, 1500);
+  }, []);
 
   const handleReact = (messageId: string, emoji: ReactionEmoji) => {
     setOpenPickerMessageId(null);
@@ -1404,7 +1536,7 @@ export function ChatPage() {
               <div
                 ref={scrollContainerRef}
                 onScroll={handleScroll}
-                className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-4 sm:py-5"
+                className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-4 sm:px-4 sm:py-5"
               >
                 <div className="flex flex-col">
                   <p className="mb-5 m-0 text-center text-sm text-muted">
@@ -1440,10 +1572,14 @@ export function ChatPage() {
                             pickerOpen={openPickerMessageId === msg.id}
                             openPickerBelow={index === 0}
                             canReact={phase === 'active'}
+                            canReply={phase === 'active'}
+                            highlighted={highlightedMessageId === msg.id}
                             onTogglePicker={() =>
                               setOpenPickerMessageId((prev) => (prev === msg.id ? null : msg.id))
                             }
                             onReact={(emoji) => handleReact(msg.id, emoji)}
+                            onReply={handleStartReply}
+                            onJumpToMessage={handleJumpToMessage}
                           />
                         </div>
                       );
@@ -1504,10 +1640,13 @@ export function ChatPage() {
                   disabled={reconnecting}
                   confirmNextArmed={confirmNextArmed}
                   inlineHint={draftBlockedHint}
+                  replyTo={replyTo}
+                  focusSignal={replyFocusSignal}
                   placeholder={reconnecting ? 'Reconnecting…' : 'Type a message'}
                   onChange={setDraft}
                   onSend={handleSendMessage}
                   onNextTap={handleNextTap}
+                  onCancelReply={() => setReplyTo(null)}
                   onTypingChange={handleTypingChange}
                   onFocusInput={() => {
                     if (isNearBottomRef.current) {

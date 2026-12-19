@@ -168,6 +168,24 @@ export function SavedChatsSheet({
                         : 'rounded-bl-md border border-line bg-surface text-ink'
                     }`}
                   >
+                    {msg.replyTo && (
+                      <div
+                        className={`mb-1.5 rounded-lg border-l-2 px-2.5 py-1 text-xs leading-snug ${
+                          isMine
+                            ? 'border-marigold-ink/60 bg-marigold-ink/10 text-marigold-ink/85'
+                            : 'border-marigold bg-canvas-subtle text-muted'
+                        }`}
+                      >
+                        <p
+                          className={`m-0 font-semibold ${
+                            isMine ? 'text-marigold-ink' : 'text-ink'
+                          }`}
+                        >
+                          {msg.replyTo.from === 'me' ? 'You' : 'Stranger'}
+                        </p>
+                        <p className="m-0 line-clamp-2 break-words">{msg.replyTo.snippet}</p>
+                      </div>
+                    )}
                     {msg.text}
                   </div>
                   <span className="mt-0.5 px-1 text-[11px] text-muted">

@@ -437,6 +437,31 @@
   }
 }
 
+/* Brief highlight pulse when jumping to a replied message */
+@keyframes adda-reply-flash {
+  0% {
+    background-color: color-mix(in srgb, var(--marigold) 28%, transparent);
+  }
+  70% {
+    background-color: color-mix(in srgb, var(--marigold) 16%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.adda-reply-highlight {
+  border-radius: 1rem;
+  animation: adda-reply-flash 1.5s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .adda-reply-highlight {
+    animation: none !important;
+    background-color: color-mix(in srgb, var(--marigold) 22%, transparent);
+  }
+}
+
 /* Skip link for keyboard accessibility */
 .skip-link {
   position: absolute;

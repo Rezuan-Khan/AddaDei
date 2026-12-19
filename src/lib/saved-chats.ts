@@ -1,4 +1,9 @@
-import type { ChatMessage, CountryInfo } from '@/shared/chat-types';
+import {
+  truncateReplySnippet,
+  type ChatMessage,
+  type CountryInfo,
+  type ReplyReference,
+} from '@/shared/chat-types';
 
 export const SAVED_CHATS_STORAGE_KEY = 'adda_dei_saved_chats';
 export const SAVED_QUOTA_STORAGE_KEY = 'adda_dei_save_quota';
@@ -10,6 +15,7 @@ export interface SavedChatMessage {
   sender: 'me' | 'stranger';
   text: string;
   sentAt: number;
+  replyTo?: ReplyReference;
 }
 
 export interface SavedChatRecord {
@@ -65,11 +71,28 @@ function sanitizeMessages(raw: unknown): SavedChatMessage[] {
       typeof record.text === 'string' &&
       typeof record.sentAt === 'number'
     ) {
+      const rawReply = record.replyTo;
+      const replyTo: ReplyReference | undefined =
+        rawReply &&
+        typeof rawReply === 'object' &&
+        typeof rawReply.id === 'string' &&
+        rawReply.id.length > 0 &&
+        rawReply.id.length <= 64 &&
+        (rawReply.from === 'me' || rawReply.from === 'stranger') &&
+        typeof rawReply.snippet === 'string' &&
+        truncateReplySnippet(rawReply.snippet).length > 0
+          ? {
+              id: rawReply.id,
+              from: rawReply.from,
+              snippet: truncateReplySnippet(rawReply.snippet),
+            }
+          : undefined;
       result.push({
         id: record.id,
         sender: record.sender,
         text: record.text,
         sentAt: record.sentAt,
+        ...(replyTo ? { replyTo } : {}),
       });
     }
   }
@@ -195,6 +218,15 @@ export function saveChatLocally(
       sender: m.sender,
       text: m.text,
       sentAt: m.sentAt,
+      ...(m.replyTo
+        ? {
+            replyTo: {
+              id: m.replyTo.id,
+              from: m.replyTo.from,
+              snippet: truncateReplySnippet(m.replyTo.snippet),
+            },
+          }
+        : {}),
     }));
 
   if (confirmed.length === 0) {

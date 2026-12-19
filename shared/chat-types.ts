@@ -19,6 +19,7 @@ export const REPORT_REASON_LABELS: Record<ReportReason, string> = {
 };
 
 export const MAX_MESSAGE_LENGTH = 1000;
+export const MAX_REPLY_SNIPPET_LENGTH = 80;
 export const MAX_REPORT_NOTE_LENGTH = 400;
 export const MAX_APPEAL_LENGTH = 1000;
 export const MAX_ROOM_MESSAGES = 1000;
@@ -28,6 +29,24 @@ export const MAX_MESSAGES_PER_MINUTE = 30;
 export const MATCH_POLL_INTERVAL_MS = 2000;
 export const TYPING_THROTTLE_MS = 2000;
 export const SEEN_BATCH_MS = 450;
+
+export interface ReplyReference {
+  id: string;
+  from: 'me' | 'stranger';
+  snippet: string;
+}
+
+export function truncateReplySnippet(raw: string, max = MAX_REPLY_SNIPPET_LENGTH): string {
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (!collapsed) {
+    return '';
+  }
+  const chars = Array.from(collapsed);
+  if (chars.length <= max) {
+    return collapsed;
+  }
+  return chars.slice(0, max).join('');
+}
 
 export interface CountryInfo {
   code: string;
@@ -50,6 +69,7 @@ export interface ChatMessage {
   pending?: boolean;
   masked?: boolean;
   mildFlagged?: boolean;
+  replyTo?: ReplyReference;
 }
 
 export type ChatEndReason = 'partner-left' | 'partner-timeout';
