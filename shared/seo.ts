@@ -139,7 +139,7 @@ export const INDEXABLE_ROUTES: SeoRouteMeta[] = [
   {
     path: '/privacy',
     label: 'Privacy policy',
-    title: 'Privacy Policy — Adda Dei',
+    title: 'Privacy Policy — Adda Dei Anonymous Chat',
     description:
       'Learn what Adda Dei never collects, how live chats stay off disk via Supabase Realtime, and how reported chats (last 50 messages) are saved for safety review.',
     indexable: true,

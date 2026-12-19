@@ -60,7 +60,7 @@ export function HomePage() {
               By continuing you agree to our{' '}
               <Link
                 to="/terms"
-                className="inline-flex min-h-[48px] items-center font-medium text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:text-terracotta-text hover:decoration-terracotta-text"
+                className="inline-flex min-h-[48px] min-w-[44px] items-center justify-center font-medium text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:text-terracotta-text hover:decoration-terracotta-text"
               >
                 Terms
               </Link>{' '}

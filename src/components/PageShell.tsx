@@ -55,7 +55,7 @@ export function PageShell({
                   <a
                     key={item.href}
                     href={item.href}
-                    className="inline-flex min-h-[48px] items-center text-base font-semibold text-ink underline-offset-4 transition-colors hover:text-terracotta-text hover:underline"
+                    className="inline-flex min-h-[48px] min-w-[44px] items-center justify-center text-base font-semibold text-ink underline-offset-4 transition-colors hover:text-terracotta-text hover:underline"
                   >
                     {item.label}
                   </a>

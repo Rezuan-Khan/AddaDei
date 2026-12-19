@@ -258,6 +258,17 @@ export function ChatMenu({
       return;
     }
 
+    const getItems = () =>
+      Array.from(
+        popoverRef.current?.querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])',
+        ) ?? [],
+      );
+
+    const focusTimer = window.setTimeout(() => {
+      getItems()[0]?.focus();
+    }, 0);
+
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (!target) {
@@ -275,12 +286,36 @@ export function ChatMenu({
         event.stopPropagation();
         onClose();
         anchorRef.current?.focus();
+        return;
+      }
+      if (
+        event.key === 'ArrowDown' ||
+        event.key === 'ArrowUp' ||
+        event.key === 'Home' ||
+        event.key === 'End'
+      ) {
+        const items = getItems();
+        if (items.length === 0) {
+          return;
+        }
+        event.preventDefault();
+        const activeIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+        let nextIndex = 0;
+        if (event.key === 'ArrowDown') {
+          nextIndex = activeIndex < 0 ? 0 : (activeIndex + 1) % items.length;
+        } else if (event.key === 'ArrowUp') {
+          nextIndex = activeIndex <= 0 ? items.length - 1 : activeIndex - 1;
+        } else if (event.key === 'End') {
+          nextIndex = items.length - 1;
+        }
+        items[nextIndex]?.focus();
       }
     };
 
     document.addEventListener('pointerdown', handlePointerDown);
     window.addEventListener('keydown', handleKeyDown, true);
     return () => {
+      window.clearTimeout(focusTimer);
       document.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown, true);
     };

@@ -36,12 +36,22 @@
       "headers": [
         { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
       ]
+    },
+    {
+      "source": "/404.html",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!api/).*)",
-      "destination": "/index.html"
+      "source": "/chat/(.*)",
+      "destination": "/chat/index.html"
+    },
+    {
+      "source": "/banned/(.*)",
+      "destination": "/banned/index.html"
     }
   ]
 }

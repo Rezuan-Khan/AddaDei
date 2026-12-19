@@ -5,6 +5,7 @@ import {
   INDEXABLE_ROUTES,
   PRODUCTION_SITE_URL,
   buildJsonLd,
+  resolveRouteSeo,
 } from '@/shared/seo';
 import { RouterProvider } from '@/src/lib/router';
 import { ThemeProvider } from '@/src/lib/theme';
@@ -23,6 +24,7 @@ export {
   INDEXABLE_ROUTES,
   PRODUCTION_SITE_URL,
   buildJsonLd,
+  resolveRouteSeo,
 };
 
 function renderPage(pathname: string) {

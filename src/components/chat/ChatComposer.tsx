@@ -12,6 +12,21 @@ import {
   type ReplyReference,
 } from '@/shared/chat-types';
 
+const QUICK_EMOJIS: ReadonlyArray<{ emoji: string; label: string }> = [
+  { emoji: '😊', label: 'smiling face' },
+  { emoji: '😂', label: 'face with tears of joy' },
+  { emoji: '❤️', label: 'red heart' },
+  { emoji: '👍', label: 'thumbs up' },
+  { emoji: '🙏', label: 'folded hands' },
+  { emoji: '😢', label: 'crying face' },
+  { emoji: '😮', label: 'surprised face' },
+  { emoji: '🔥', label: 'fire' },
+  { emoji: '🎉', label: 'party popper' },
+  { emoji: '☕', label: 'hot beverage' },
+  { emoji: '😅', label: 'grinning face with sweat' },
+  { emoji: '👋', label: 'waving hand' },
+];
+
 interface ChatComposerProps {
   value: string;
   disabled: boolean;
@@ -188,6 +203,33 @@ export function ChatComposer({
     }
   };
 
+  const handleInsertEmoji = (emoji: string) => {
+    if (disabled) {
+      return;
+    }
+    const el = textareaRef.current;
+    const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : value.length;
+    const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : value.length;
+    const next = `${value.slice(0, start)}${emoji}${value.slice(end)}`;
+    if (next.length > MAX_MESSAGE_LENGTH) {
+      return;
+    }
+    handleChange(next);
+    const nextCaret = start + emoji.length;
+    window.requestAnimationFrame(() => {
+      const target = textareaRef.current;
+      if (!target) {
+        return;
+      }
+      target.focus({ preventScroll: true });
+      try {
+        target.setSelectionRange(nextCaret, nextCaret);
+      } catch {
+        // Ignore selection errors on unsupported browsers.
+      }
+    });
+  };
+
   const canSend = !disabled && value.trim().length > 0 && !inlineHint;
   const showCounter = value.length >= 800;
 
@@ -213,6 +255,29 @@ export function ChatComposer({
           {value.length} / {MAX_MESSAGE_LENGTH}
         </p>
       )}
+
+      <div
+        role="toolbar"
+        aria-label="Quick emojis"
+        className="mb-1 flex items-center gap-0.5 overflow-x-auto px-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {QUICK_EMOJIS.map(({ emoji, label }) => (
+          <button
+            key={emoji}
+            type="button"
+            disabled={disabled}
+            onMouseDown={(e) => {
+              // Keep focus inside the input so inserting an emoji does not blur or stop typing.
+              e.preventDefault();
+            }}
+            onClick={() => handleInsertEmoji(emoji)}
+            aria-label={`Insert ${label}`}
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xl leading-none transition-colors hover:bg-surface-hover active:scale-95 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <span aria-hidden="true">{emoji}</span>
+          </button>
+        ))}
+      </div>
 
       <div
         className={`relative flex flex-col rounded-[28px] border bg-surface transition-colors ${

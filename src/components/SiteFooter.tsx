@@ -47,7 +47,7 @@ export function SiteFooter() {
                       <Link
                         to={link.to}
                         aria-current={isCurrent ? 'page' : undefined}
-                        className={`inline-flex min-h-[48px] items-center text-base underline-offset-4 transition-colors ${
+                        className={`inline-flex min-h-[48px] min-w-[44px] items-center text-base underline-offset-4 transition-colors ${
                           isCurrent
                             ? 'font-semibold text-terracotta-text underline decoration-terracotta-text'
                             : 'text-muted hover:text-ink hover:underline'
