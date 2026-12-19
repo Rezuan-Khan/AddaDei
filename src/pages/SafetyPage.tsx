@@ -9,30 +9,30 @@ const AUTOMATED_GUARDS = [
   },
   {
     title: 'Three-language word filters',
-    body: 'Our server checks messages in Bangla, Banglish, and English. Severe or explicit language is blocked before delivery and triggers warnings, cooldowns, or bans on repeat offenses. Milder offensive wording is tracked for safety scoring.',
+    body: 'Messages are checked on both send and receive in Bangla, Banglish, and English. Severe or explicit language is blocked automatically, and milder wording is flagged for safety.',
   },
   {
-    title: 'Spam & bot protection',
-    body: 'Per-connection and per-IP rate limits, a short wait before the first message in a new chat, and hidden honeypot fields slow automated flooding. Sending the same flagged message across 5 different chats leads to escalating cooldowns (1 hour, 1 hour, 6 hours, 12 hours).',
+    title: 'Spam & rate limits',
+    body: 'Messages are capped at 1,000 characters, 1 message every 700ms, and 30 messages per minute with a friendly slowdown notice. Hidden honeypot fields on forms also reduce automated spam.',
   },
   {
     title: '18+ underage reminders',
-    body: 'If a message suggests someone may be under 18, the sender receives a clear age reminder, the message is not delivered, and only that single flagged message is held temporarily in server memory.',
+    body: 'If a message suggests someone may be under 18, the sender receives a clear age reminder and the message is not delivered to the stranger.',
   },
 ];
 
 const USER_CONTROLS = [
   {
     title: 'Report a chat',
-    body: 'Pick a reason—Underage or unsafe, Abuse or harassment, Spam or scam, or Bot or AI. Reporting immediately ends the chat, logs up to the last 50 messages for review, and finds you someone else. You also have 60 seconds after a partner leaves to report that recent chat.',
+    body: 'Pick a reason—Underage or unsafe, Abuse or harassment, Spam or scam, or Bot or AI. Reporting saves only the last 50 messages of that chat for safety review, ends the chat, and finds you someone else.',
   },
   {
     title: 'Block a stranger',
-    body: 'Blocking ends the conversation right away and keeps that pair apart in server memory using a one-way SHA-256 hashed pair identifier.',
+    body: 'Blocking ends the conversation right away and stores the stranger’s anonymous ID in your browser for 30 days so matching skips them automatically.',
   },
   {
-    title: 'Separate matching for repeat offenders',
-    body: 'Sessions receiving multiple reports from distinct people or repeated blocked messages are temporarily restricted so they are only matched with other restricted sessions, not the general queue.',
+    title: 'Save chat on this phone',
+    body: 'If you want to keep a conversation, tap "Save chat on this phone" inside the menu. It stays only in your browser (up to 5 per day) and deletes itself after 24 hours.',
   },
 ];
 
@@ -48,7 +48,7 @@ export function SafetyPage() {
     <PageShell
       eyebrow="Safety"
       title="Built for calm, respectful conversations."
-      lead="Safety checks run quietly on the server to reduce spam, harassment, and privacy leaks—without saving ordinary chats as permanent logs."
+      lead="Safety checks run quietly on both send and receive to reduce spam, harassment, and privacy leaks—while normal chats travel through Supabase Realtime without being stored."
       jumpLinks={[
         { href: '#protections', label: 'Automated guards' },
         { href: '#report-block', label: 'Reporting & blocking' },
@@ -79,10 +79,9 @@ export function SafetyPage() {
             Reporting &amp; blocking
           </h2>
           <p className="mt-2 m-0 text-base leading-relaxed text-muted">
-            Normal live chats stay strictly in server memory and are deleted when you leave. The
-            only time chat text is recorded is when a user submits a report (logging up to the last
-            50 messages for review) or when a safety rule flags a single risky message in server
-            memory.
+            Normal live chats travel through Supabase Realtime and are not stored in any database.
+            The only time chat text is saved is when a user submits a report, which stores up to
+            the last 50 messages of that chat for safety review.
           </p>
           <div className="mt-6 space-y-5 border-t border-line pt-6">
             {USER_CONTROLS.map((item) => (

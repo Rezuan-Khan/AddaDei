@@ -12,28 +12,28 @@ interface RetentionRow {
 const RETENTION_ROWS: RetentionRow[] = [
   {
     data: 'Normal live chat messages',
-    where: 'Server memory only',
-    period: 'Deleted immediately when the chat ends',
+    where: 'Supabase Realtime broadcast only',
+    period: 'Never written to a database; gone when you leave',
+  },
+  {
+    data: 'Waiting list entry (anonymous ID, scope, country code)',
+    where: 'Supabase waiting table',
+    period: 'Removed on match, cancel, or after 15 seconds inactive',
+  },
+  {
+    data: 'Match record (paired room ID & claim status)',
+    where: 'Supabase matches table',
+    period: 'Cleaned up automatically after 1 day',
   },
   {
     data: 'Reported chat context (up to the last 50 messages)',
-    where: 'Server log line & temporary server memory',
-    period: 'Logged for review; in-memory copy expires on TTL, cap, or restart',
+    where: 'Supabase reports table',
+    period: 'Saved for safety review when a user submits a report',
   },
   {
-    data: 'Rate limits, spam trackers & single flagged messages',
-    where: 'Server memory only',
-    period: 'Cleared automatically on TTL expiry, size cap, or restart',
-  },
-  {
-    data: 'Blocks (SHA-256 hashed device pair) & safety records',
-    where: 'Server memory only',
-    period: 'Temporary TTL in memory; resets when the server restarts',
-  },
-  {
-    data: 'Bans, appeals, feedback, support & feature requests',
-    where: 'Server memory only',
-    period: 'Temporary TTL in memory; resets when the server restarts',
+    data: 'Blocked stranger IDs & optionally saved chats',
+    where: 'Your browser localStorage only',
+    period: 'Blocks expire after 30 days; saved chats after 24 hours',
   },
 ];
 
@@ -42,14 +42,14 @@ export function PrivacyPage() {
     <PageShell
       eyebrow="Privacy Policy"
       title="Privacy on Adda Dei"
-      lead="Adda Dei is built so ordinary conversations stay strictly in server memory and disappear when you leave. There are no user accounts and no external database."
+      lead="Adda Dei is built so ordinary conversations travel through Supabase Realtime without being stored. Only a reported chat (last 50 messages) is saved for safety review."
       meta={`${LAST_UPDATED} · Operated by [OPERATOR NAME]`}
       showCta={false}
       jumpLinks={[
         { href: '#not-collected', label: 'What we never collect' },
         { href: '#ephemeral-chats', label: 'Live chats' },
-        { href: '#memory-and-reports', label: 'Memory & reports' },
-        { href: '#security', label: 'Hashing & location' },
+        { href: '#memory-and-reports', label: 'Matching & reports' },
+        { href: '#security', label: 'Safety & location' },
         { href: '#third-parties', label: 'Hosting & ads' },
         { href: '#contact', label: 'Contact' },
       ]}
@@ -60,9 +60,10 @@ export function PrivacyPage() {
             What we do not collect
           </h2>
           <p className="m-0">
-            Regular visitors do not create accounts. We do not ask for or collect your name, phone
-            number, email address, password, date of birth, profile photo, contacts, voice audio,
-            video, or GPS coordinates.
+            Regular visitors do not create accounts or passwords. When you press Start chatting,
+            Supabase issues an anonymous session ID behind the scenes. We never ask for your name,
+            phone number, email address, date of birth, profile photo, contacts, voice audio, video,
+            or GPS coordinates.
           </p>
           <p className="m-0">
             If you choose to leave an optional reply email on the{' '}
@@ -79,34 +80,35 @@ export function PrivacyPage() {
 
         <section id="ephemeral-chats" className="scroll-mt-24 space-y-3">
           <h2 className="m-0 font-display text-2xl font-bold tracking-tight text-ink">
-            Live chats stay in server memory
+            Live chats travel over Supabase Realtime
           </h2>
           <p className="m-0">
-            Normal text messages stay only in active server memory while your 1-to-1 room is open.
-            When either person presses Leave or Next, or when a reconnect window expires, the room
-            and its messages are removed from memory. Normal chats are never written to a database
-            or log file.
+            Normal text messages travel directly through Supabase Realtime broadcast channels while
+            your 1-to-1 room is open and are never stored in a database. When either person presses
+            Leave or Next, or disconnects, the conversation ends and messages are cleared from the
+            screen.
           </p>
           <p className="m-0">
-            The only time chat messages are logged is when a participant files a report — in which
-            case up to the last 50 messages of that chat are written as a structured log entry for
-            review — or held briefly in memory if an automated safety rule flags a single message.
+            The only time chat messages are saved is when a participant submits a report — in which
+            case up to the last 50 messages of that chat (plus the chosen reason) are stored in
+            our Supabase reports table for safety review.
           </p>
           <p className="m-0">
             If you tap &ldquo;Save chat on this phone&rdquo;, that copy stays only in your
-            browser&rsquo;s local storage (up to 5 saves per day), is never sent to our server, and
+            browser&rsquo;s local storage (up to 5 saves per day), is never uploaded anywhere, and
             is deleted automatically after 24 hours.
           </p>
         </section>
 
         <section id="memory-and-reports" className="scroll-mt-24 space-y-4">
           <h2 className="m-0 font-display text-2xl font-bold tracking-tight text-ink">
-            Temporary server memory and logged reports
+            Temporary waiting list and saved reports
           </h2>
           <p className="m-0">
-            Adda Dei runs without an external database. Blocks, bans, cooldowns, appeals, and form
-            submissions are held only in server memory with automatic expiry and size caps, and may
-            reset whenever the server restarts.
+            Matching uses a temporary waiting list in Supabase containing only your anonymous
+            session ID, region preference (world or Bangladesh), optional two-letter country code,
+            and timestamps. Stale waiting rows are deleted after 15 seconds, and match rows are
+            cleaned up after 1 day. Normal messages are never written to any table.
           </p>
           <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
             <table className="w-full min-w-[540px] border-collapse text-left text-sm">
@@ -138,24 +140,25 @@ export function PrivacyPage() {
 
         <section id="security" className="scroll-mt-24 space-y-3">
           <h2 className="m-0 font-display text-2xl font-bold tracking-tight text-ink">
-            Hashing, bot protection, and country display
+            Anonymous sessions, safety filters, and country display
           </h2>
           <ul className="m-0 list-disc space-y-2 pl-5">
             <li>
-              <strong className="text-ink">One-way SHA-256 hashing:</strong> Device IDs and IP
-              addresses used for in-memory rate limits, blocks, bans, or logged reports are hashed
-              with SHA-256 before use. Raw IP addresses are never logged.
+              <strong className="text-ink">Row-level security:</strong> Clients have no direct read
+              or write access to the waiting list or matches tables. Pairing happens inside a
+              restricted database function, and authenticated anonymous users can only insert their
+              own reports.
             </li>
             <li>
-              <strong className="text-ink">Lightweight spam limits:</strong> Per-connection and
-              per-IP rate limits, a brief delay before the first message in a new chat, hidden
-              honeypot fields, and cooldowns slow down automated spam without invasive checks.
+              <strong className="text-ink">Send and receive safety checks:</strong> Phone numbers,
+              links, email addresses, and social handles are masked automatically, severe wording is
+              blocked in Bangla, Banglish, and English, and message rate limits slow spam on both
+              sides of the chat.
             </li>
             <li>
-              <strong className="text-ink">Country code only:</strong> When matching people in
-              different countries, we inspect request headers (such as <code>CF-IPCountry</code>)
-              or a local IP-to-country lookup only to read a two-letter country code (for example{' '}
-              <code>BD</code>). We do not store cities, street addresses, or exact locations.
+              <strong className="text-ink">Country code only:</strong> A lightweight country
+              endpoint reads only the two-letter country header (such as <code>BD</code>) provided
+              by the hosting network. We do not store cities, street addresses, or exact locations.
             </li>
           </ul>
         </section>
@@ -165,9 +168,9 @@ export function PrivacyPage() {
             Hosting and advertising
           </h2>
           <p className="m-0">
-            Adda Dei runs on cloud hosting infrastructure that processes standard HTTP and WebSocket
-            traffic to deliver the service. Hosting logs may temporarily record reported chats
-            (up to the last 50 messages) for safety review.
+            Adda Dei is hosted as a static site on Vercel and uses Supabase for anonymous sign-in,
+            the temporary waiting list, Realtime message delivery, and saved reports (up to the
+            last 50 messages when a user submits a report).
           </p>
           <p className="m-0">
             Third-party advertising scripts are not currently loaded on Adda Dei. If Google
@@ -273,25 +276,26 @@ export function TermsPage() {
             <li>Post or solicit phone numbers, passwords, payment details, or private addresses.</li>
             <li>Send spam, scams, phishing links, unsolicited advertisements, or run bots/AI scripts.</li>
             <li>Attempt to bypass bans, rate limits, or word filters.</li>
-            <li>Disrupt, scrape, reverse engineer, or overload the server or socket gateway.</li>
+            <li>Disrupt, scrape, reverse engineer, or overload the hosting or Realtime service.</li>
           </ul>
         </section>
 
         <section id="moderation" className="scroll-mt-24 space-y-3">
           <h2 className="m-0 font-display text-2xl font-bold tracking-tight text-ink">
-            4. Safety limits, bans, and appeals
+            4. Safety limits, reports, and blocking
           </h2>
           <p className="m-0">
-            To protect users, we apply automated filters, rate limits, cooldowns, and logged reports
-            (up to the last 50 messages) for review. We may warn a user, restrict matching, end a
-            flagged chat, or apply a temporary or permanent restriction in server memory.
+            To protect users, Adda Dei runs automated safety filters, contact masking, rate limits,
+            and spam cooldowns on both send and receive. When a chat is reported, up to the last 50
+            messages are saved for safety review. Blocking keeps a stranger&rsquo;s anonymous ID in
+            your browser&rsquo;s local storage for 30 days so you are not matched again.
           </p>
           <p className="m-0">
-            If you believe a ban was issued by mistake, you may submit an appeal from the{' '}
-            <Link to="/banned" className="font-semibold text-ink underline underline-offset-4 hover:text-terracotta-text">
-              Access paused page
-            </Link>{' '}
-            while the restriction is active in memory.
+            If you need help or believe a safety decision should be reviewed, contact us from the{' '}
+            <Link to="/support" className="font-semibold text-ink underline underline-offset-4 hover:text-terracotta-text">
+              Support page
+            </Link>
+            .
           </p>
         </section>
 
@@ -363,37 +367,31 @@ const BROWSER_STORAGE_ROWS: StorageRow[] = [
   {
     name: 'adda_dei_settings',
     kind: 'localStorage',
-    purpose: 'Saves chat display preferences such as sound, typing indicator, and country badge.',
+    purpose: 'Saves chat display preferences such as sound, message alerts, and typing indicator.',
     duration: 'Until you clear browser data',
   },
   {
-    name: 'adda_dei_device_id',
+    name: 'adda_dei_saved_chats',
     kind: 'localStorage',
-    purpose: 'Random ID hashed with SHA-256 on the server for in-memory blocks and bans.',
+    purpose: 'Stores chats you explicitly tap "Save chat on this phone" on (max 5 per day).',
+    duration: 'Deleted automatically after 24 hours',
+  },
+  {
+    name: 'adda_dei_blocked_users',
+    kind: 'localStorage',
+    purpose: 'Stores anonymous IDs of strangers you blocked so matching skips them.',
+    duration: 'Deleted automatically after 30 days',
+  },
+  {
+    name: 'sb-*-auth-token',
+    kind: 'localStorage',
+    purpose: 'Keeps your anonymous Supabase session active between visits without an account.',
     duration: 'Until you clear browser data',
-  },
-  {
-    name: 'adda_dei_session_token',
-    kind: 'sessionStorage',
-    purpose: 'Allows your current tab to reconnect cleanly after a brief network drop.',
-    duration: 'Current browser tab only',
-  },
-  {
-    name: 'adda_dei_active_chat',
-    kind: 'sessionStorage',
-    purpose: 'Temporary snapshot of an active chat to restore it smoothly on quick page refresh.',
-    duration: 'Up to 2 minutes / current tab',
   },
   {
     name: 'adda_dei_gate_pref',
     kind: 'sessionStorage',
     purpose: 'Remembers your 18+ confirmation and region choice for the current tab.',
-    duration: 'Current browser tab only',
-  },
-  {
-    name: 'adda_dei_cached_ban',
-    kind: 'sessionStorage',
-    purpose: 'Caches your restriction notice so /banned renders cleanly without extra requests.',
     duration: 'Current browser tab only',
   },
 ];
@@ -468,10 +466,9 @@ export function CookiesPage() {
             join a chat.
           </p>
           <p className="m-0">
-            When you chat with a stranger, the temporary connection uses a short-lived token kept
-            inside your browser tab&apos;s <code>sessionStorage</code> rather than a cookie. Closing
-            that tab removes the session token automatically without leaving a trail across other
-            tabs or websites you visit later.
+            When you start chatting, your anonymous Supabase session is stored locally in your
+            browser&apos;s <code>localStorage</code> rather than a tracking cookie. No password,
+            email address, or personal profile is attached to it.
           </p>
           <p className="m-0">
             We also avoid embedding social-media share widgets, third-party fonts loaded from
@@ -504,17 +501,14 @@ export function CookiesPage() {
           <p className="m-0">
             Every modern mobile and desktop browser lets you inspect or delete site data for Adda
             Dei at any time inside its Privacy, History, or Site Settings menu. Clearing{' '}
-            <code>sessionStorage</code> immediately removes any temporary chat recovery snapshot
-            and your tab&apos;s 18+ confirmation preference. Clearing <code>localStorage</code>{' '}
-            resets your light or dark theme preference, chat display settings, and random device
-            identifier.
+            <code>sessionStorage</code> immediately removes your tab&apos;s 18+ confirmation
+            preference. Clearing <code>localStorage</code> resets your theme, chat settings, saved
+            chats, blocked stranger list, and anonymous session ID.
           </p>
           <p className="m-0">
             If you prefer not to keep any preferences between visits, you can open Adda Dei in a
             private or incognito browser window. In private mode, your browser discards all local
-            storage automatically as soon as you close the window. Please note that clearing site
-            data does not bypass an active server-side ban or rate limit while it remains in server
-            memory.
+            storage automatically as soon as you close the window.
           </p>
           <p className="m-0 text-base">
             Read more in our{' '}

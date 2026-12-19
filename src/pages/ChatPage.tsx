@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { ArrowDown, ArrowLeft, Ban, Flag, MoreVertical, X } from 'lucide-react';
 import {
-  ArrowDown,
-  ArrowLeft,
-  Ban,
-  Flag,
-  MoreVertical,
-  X,
-} from 'lucide-react';
-import {
-  PAGEHIDE_GRACE_MS,
-  RECENT_ROOM_REPORT_WINDOW_MS,
-  type BanInfo,
-  type ChatEndReason,
+  MATCH_POLL_INTERVAL_MS,
+  MAX_MESSAGES_PER_MINUTE,
+  MAX_MESSAGE_LENGTH,
+  MAX_ROOM_MESSAGES,
+  MIN_MESSAGE_INTERVAL_MS,
+  REPORT_CONTEXT_MESSAGES,
+  SEEN_BATCH_MS,
+  TYPING_THROTTLE_MS,
+  buildCountryInfo,
+  isAllowedReaction,
+  isValidCountryCode,
   type ChatMessage,
   type CountryInfo,
   type DraftMetrics,
@@ -19,7 +20,13 @@ import {
   type RegionPreference,
   type ReportReason,
 } from '@/shared/chat-types';
-import { DEFAULT_WORD_LIST, matchesWordList } from '@/shared/safety-filter';
+import {
+  DEFAULT_WORD_LIST,
+  detectSelfHarm,
+  detectUnderage,
+  maskContactInfo,
+  matchesWordList,
+} from '@/shared/safety-filter';
 import { AddaDeiLogo } from '@/src/components/AddaDeiLogo';
 import { BottomSheet } from '@/src/components/BottomSheet';
 import { AgeReminderModal } from '@/src/components/chat/AgeReminderModal';
@@ -36,21 +43,8 @@ import {
 import { SupportPopup } from '@/src/components/chat/SupportPopup';
 import { TypingIndicator } from '@/src/components/chat/TypingIndicator';
 import { WaitingScreen } from '@/src/components/chat/WaitingScreen';
-import {
-  clearActiveChat,
-  loadActiveChat,
-  loadGatePref,
-  loadSessionToken,
-  saveActiveChat,
-  saveGatePref,
-  saveSessionToken,
-  sendUnloadBeacon,
-} from '@/src/lib/chat-storage';
-import {
-  clearCachedBan,
-  getOrCreateDeviceId,
-  saveCachedBan,
-} from '@/src/lib/device';
+import { blockUserId, isUserBlocked } from '@/src/lib/blocked-users';
+import { loadGatePref, saveGatePref } from '@/src/lib/chat-storage';
 import { Link, useRouter } from '@/src/lib/router';
 import {
   deleteAllSavedChats,
@@ -71,9 +65,11 @@ import {
   type ChatSettings,
   type NotificationSupport,
 } from '@/src/lib/settings';
-import { getChatSocket } from '@/src/lib/socket';
+import { ensureAnonymousSession, fetchCountryCodeOnce, supabase } from '@/src/lib/supabase';
 
 type ChatPhase = 'gate' | 'waiting' | 'active' | 'ended';
+
+const RECENT_REPORT_WINDOW_MS = 60_000;
 
 function createClientMessageId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -85,46 +81,26 @@ function createClientMessageId(): string {
 export function ChatPage() {
   const { navigate } = useRouter();
   const initialGate = useMemo(() => loadGatePref(), []);
-  const initialStoredChat = useMemo(() => loadActiveChat(), []);
 
-  const [phase, setPhase] = useState<ChatPhase>(() => (initialStoredChat ? 'active' : 'gate'));
-  const [region, setRegion] = useState<RegionPreference>(
-    () => initialStoredChat?.region ?? initialGate.region,
-  );
-  const [ageConfirmed, setAgeConfirmed] = useState<boolean>(
-    () => Boolean(initialStoredChat) || initialGate.ageConfirmed,
-  );
-  const [rulesAccepted, setRulesAccepted] = useState<boolean>(
-    () => Boolean(initialStoredChat) || initialGate.rulesAccepted,
-  );
+  const [phase, setPhase] = useState<ChatPhase>('gate');
+  const [region, setRegion] = useState<RegionPreference>(initialGate.region);
+  const [ageConfirmed, setAgeConfirmed] = useState<boolean>(initialGate.ageConfirmed);
+  const [rulesAccepted, setRulesAccepted] = useState<boolean>(initialGate.rulesAccepted);
 
   const [detectedCountry, setDetectedCountry] = useState<string | null>(null);
   const [countryChecked, setCountryChecked] = useState(false);
 
-  const [severeWords, setSevereWords] = useState<string[]>(DEFAULT_WORD_LIST.severe);
-
-  const [roomId, setRoomId] = useState<string | null>(() => initialStoredChat?.roomId ?? null);
-  const [partnerCountry, setPartnerCountry] = useState<CountryInfo | null>(
-    () => initialStoredChat?.partnerCountry ?? null,
-  );
-  const [partnerConnected, setPartnerConnected] = useState<boolean>(
-    () => initialStoredChat?.partnerConnected ?? true,
-  );
-  const [partnerGraceMs, setPartnerGraceMs] = useState<number>(120_000);
-  const [messages, setMessages] = useState<ChatMessage[]>(() => initialStoredChat?.messages ?? []);
-  const [seenUpToId, setSeenUpToId] = useState<string | null>(
-    () => initialStoredChat?.seenUpToId ?? null,
-  );
-  const [endReason, setEndReason] = useState<ChatEndReason | null>(null);
+  const [roomId, setRoomId] = useState<string | null>(null);
+  const [partnerCountry, setPartnerCountry] = useState<CountryInfo | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [seenUpToId, setSeenUpToId] = useState<string | null>(null);
   const [canReportRecent, setCanReportRecent] = useState(false);
 
   const [draft, setDraft] = useState('');
   const [submittingGate, setSubmittingGate] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
-  const [resuming, setResuming] = useState<boolean>(() => Boolean(initialStoredChat));
   const [gateNotice, setGateNotice] = useState<string | null>(null);
   const [waitingNotice, setWaitingNotice] = useState<string | null>(null);
-  const [warningBanner, setWarningBanner] = useState<string | null>(null);
   const [maskedHint, setMaskedHint] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
@@ -160,32 +136,40 @@ export function ChatPage() {
     getNotificationPermission(),
   );
 
-  const sessionTokenRef = useRef<string | null>(
-    initialStoredChat?.sessionToken ?? loadSessionToken(),
-  );
-  const deviceIdRef = useRef<string | null>(null);
-  const honeypotRef = useRef<string>('');
+  const myUserIdRef = useRef<string | null>(null);
+  const partnerUserIdRef = useRef<string | null>(null);
+  const partnerPresentOnceRef = useRef(false);
+  const roomIdRef = useRef<string | null>(null);
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+  const matchLoopIdRef = useRef(0);
   const phaseRef = useRef<ChatPhase>(phase);
   const regionRef = useRef<RegionPreference>(region);
-  const ageRef = useRef<boolean>(ageConfirmed);
-  const rulesRef = useRef<boolean>(rulesAccepted);
+  const detectedCountryRef = useRef<string>('');
   const settingsRef = useRef<ChatSettings>(settings);
+
   const confirmNextTimerRef = useRef<number | null>(null);
   const maskedHintTimerRef = useRef<number | null>(null);
   const saveNoticeTimerRef = useRef<number | null>(null);
   const recentReportTimerRef = useRef<number | null>(null);
+  const partnerTypingTimerRef = useRef<number | null>(null);
+  const lastTypingEmitAtRef = useRef(0);
+  const pendingSeenIdRef = useRef<string | null>(null);
   const lastSeenSentRef = useRef<string | null>(null);
+  const seenBatchTimerRef = useRef<number | null>(null);
   const seenIncomingIdsRef = useRef<Set<string>>(new Set());
+  const sentTimestampsRef = useRef<number[]>([]);
+  const lastSentAtRef = useRef(0);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const isNearBottomRef = useRef(true);
-  const pendingJoinRegionRef = useRef<RegionPreference | null>(null);
+  const lastRoomIdForReportRef = useRef<string | null>(null);
 
   phaseRef.current = phase;
   regionRef.current = region;
-  ageRef.current = ageConfirmed;
-  rulesRef.current = rulesAccepted;
+  roomIdRef.current = roomId;
   settingsRef.current = settings;
+  detectedCountryRef.current = detectedCountry ?? '';
 
   // Track viewport width so the three-dot menu opens as a popover on desktop and bottom sheet on phones.
   useEffect(() => {
@@ -198,6 +182,27 @@ export function ChatPage() {
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
+
+  // Fetch country code once from /api/country.
+  useEffect(() => {
+    let active = true;
+    fetchCountryCodeOnce().then((code) => {
+      if (!active) {
+        return;
+      }
+      setDetectedCountry(code || null);
+      detectedCountryRef.current = code;
+      setCountryChecked(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist tab gate preference so canceling keeps choices handy.
+  useEffect(() => {
+    saveGatePref({ region, ageConfirmed, rulesAccepted });
+  }, [region, ageConfirmed, rulesAccepted]);
 
   const refreshSavedChats = useCallback(() => {
     const result = loadSavedChats();
@@ -253,11 +258,6 @@ export function ChatPage() {
     setSavedChatsError(result.ok ? null : (result.error ?? null));
   }, []);
 
-  // Typing on/off intent only (never draft text). Server relay is intentionally left untouched.
-  const handleTypingChange = useCallback((_isTyping: boolean) => {
-    // Ready for an optional future typing relay without sending draft content.
-  }, []);
-
   const handleToggleSound = useCallback((enabled: boolean) => {
     setSettings((prev) => {
       const next = { ...prev, soundEnabled: enabled };
@@ -283,26 +283,11 @@ export function ChatPage() {
       perm = await requestNotificationPermission();
     }
     setNotificationSupport(perm);
-    if (perm === 'granted') {
-      setSettings((prev) => {
-        const next = { ...prev, alertsEnabled: true };
-        saveSettings(next);
-        return next;
-      });
-    } else {
-      setSettings((prev) => {
-        const next = { ...prev, alertsEnabled: false };
-        saveSettings(next);
-        return next;
-      });
-    }
-  }, []);
-
-  const getIdentity = useCallback(() => {
-    if (!deviceIdRef.current) {
-      deviceIdRef.current = getOrCreateDeviceId();
-    }
-    return { deviceId: deviceIdRef.current };
+    setSettings((prev) => {
+      const next = { ...prev, alertsEnabled: perm === 'granted' };
+      saveSettings(next);
+      return next;
+    });
   }, []);
 
   const clearMaskedHint = useCallback(() => {
@@ -321,27 +306,59 @@ export function ChatPage() {
     setCanReportRecent(false);
   }, []);
 
-  // Persist tab gate preference so canceling the queue keeps choices handy.
-  useEffect(() => {
-    saveGatePref({ region, ageConfirmed, rulesAccepted });
-  }, [region, ageConfirmed, rulesAccepted]);
-
-  // Persist active chat snapshot in sessionStorage (2-minute TTL) for refresh recovery.
-  useEffect(() => {
-    if (phase === 'active' && roomId && sessionTokenRef.current) {
-      saveActiveChat({
-        sessionToken: sessionTokenRef.current,
-        roomId,
-        region,
-        partnerCountry,
-        partnerConnected,
-        messages,
-        seenUpToId,
-      });
-    } else if (phase === 'gate' || phase === 'ended') {
-      clearActiveChat();
+  const clearConfirmNext = useCallback(() => {
+    if (confirmNextTimerRef.current !== null) {
+      window.clearTimeout(confirmNextTimerRef.current);
+      confirmNextTimerRef.current = null;
     }
-  }, [phase, roomId, region, partnerCountry, partnerConnected, messages, seenUpToId]);
+    setConfirmNextArmed(false);
+  }, []);
+
+  const clearPartnerTypingTimer = useCallback(() => {
+    if (partnerTypingTimerRef.current !== null) {
+      window.clearTimeout(partnerTypingTimerRef.current);
+      partnerTypingTimerRef.current = null;
+    }
+    setPartnerTyping(false);
+  }, []);
+
+  const stopPolling = useCallback(() => {
+    matchLoopIdRef.current += 1;
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelServerWait = useCallback(() => {
+    if (!myUserIdRef.current) {
+      return;
+    }
+    void supabase.rpc('cancel_wait').then(
+      () => undefined,
+      () => undefined,
+    );
+  }, []);
+
+  const teardownChannel = useCallback((notifyLeave: boolean) => {
+    if (seenBatchTimerRef.current !== null) {
+      window.clearTimeout(seenBatchTimerRef.current);
+      seenBatchTimerRef.current = null;
+    }
+    pendingSeenIdRef.current = null;
+    const activeChannel = channelRef.current;
+    channelRef.current = null;
+    if (activeChannel) {
+      if (notifyLeave) {
+        void activeChannel.send({
+          type: 'broadcast',
+          event: 'leave',
+          payload: {},
+        });
+      }
+      void supabase.removeChannel(activeChannel);
+    }
+  }, []);
 
   const scrollToBottom = useCallback((smooth = false) => {
     const container = scrollContainerRef.current;
@@ -358,120 +375,75 @@ export function ChatPage() {
     setShowJumpToLatest(false);
   }, []);
 
-  const clearConfirmNext = useCallback(() => {
-    if (confirmNextTimerRef.current !== null) {
-      window.clearTimeout(confirmNextTimerRef.current);
-      confirmNextTimerRef.current = null;
+  const endRoomByPartner = useCallback(() => {
+    if (phaseRef.current !== 'active') {
+      return;
     }
-    setConfirmNextArmed(false);
+    clearConfirmNext();
+    clearPartnerTypingTimer();
+    setLeaveSheetOpen(false);
+    setOpenPickerMessageId(null);
+    lastRoomIdForReportRef.current = roomIdRef.current;
+    teardownChannel(false);
+    clearRecentReportWindow();
+    setCanReportRecent(true);
+    recentReportTimerRef.current = window.setTimeout(() => {
+      setCanReportRecent(false);
+      recentReportTimerRef.current = null;
+    }, RECENT_REPORT_WINDOW_MS);
+    phaseRef.current = 'ended';
+    setPhase('ended');
+    window.requestAnimationFrame(() => scrollToBottom(true));
+  }, [clearConfirmNext, clearPartnerTypingTimer, clearRecentReportWindow, scrollToBottom, teardownChannel]);
+
+  const queueSeenBroadcast = useCallback((messageId: string) => {
+    if (phaseRef.current !== 'active' || !channelRef.current) {
+      return;
+    }
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      return;
+    }
+    if (messageId === lastSeenSentRef.current || messageId === pendingSeenIdRef.current) {
+      return;
+    }
+    pendingSeenIdRef.current = messageId;
+    if (seenBatchTimerRef.current !== null) {
+      return;
+    }
+    seenBatchTimerRef.current = window.setTimeout(() => {
+      seenBatchTimerRef.current = null;
+      const latestId = pendingSeenIdRef.current;
+      pendingSeenIdRef.current = null;
+      if (!latestId || !channelRef.current || phaseRef.current !== 'active') {
+        return;
+      }
+      lastSeenSentRef.current = latestId;
+      void channelRef.current.send({
+        type: 'broadcast',
+        event: 'seen',
+        payload: { upToMessageId: latestId },
+      });
+    }, SEEN_BATCH_MS);
   }, []);
 
-  const redirectToBan = useCallback(
-    (ban: BanInfo) => {
-      clearActiveChat();
-      clearConfirmNext();
-      clearMaskedHint();
-      clearRecentReportWindow();
-      saveCachedBan(ban);
-      pendingJoinRegionRef.current = null;
-      setSubmittingGate(false);
-      setResuming(false);
-      setRoomId(null);
-      setMessages([]);
-      setSeenUpToId(null);
-      setPartnerCountry(null);
-      setDraft('');
-      setReportSheetOpen(false);
-      setBlockSheetOpen(false);
-      setLeaveSheetOpen(false);
-      setMenuOpen(false);
-      setSaveConfirmOpen(false);
-      setSavedChatsOpen(false);
-      setSupportPopupOpen(false);
-      setAgeReminderOpen(false);
-      setPartnerTyping(false);
-      phaseRef.current = 'gate';
-      navigate('/banned', { replace: true });
-    },
-    [clearConfirmNext, clearMaskedHint, clearRecentReportWindow, navigate],
-  );
-
-  // Load severe word list and check active ban status on mount.
+  // Trigger batched Seen broadcasts when new stranger messages arrive or when returning to the tab.
   useEffect(() => {
-    let active = true;
-
-    fetch('/api/safety/word-list')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { severe?: unknown } | null) => {
-        if (!active || !data || !Array.isArray(data.severe)) {
-          return;
-        }
-        const cleaned = data.severe.filter((w): w is string => typeof w === 'string' && w.length > 0);
-        setSevereWords(cleaned);
-      })
-      .catch(() => {
-        // Keep bundled starter list if unreachable.
-      });
-
-    if (phaseRef.current === 'gate') {
-      const { deviceId } = getIdentity();
-      fetch('/api/safety/ban-status', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ deviceId }),
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: { banned?: boolean; ban?: BanInfo } | null) => {
-          if (!active || !data) {
-            return;
-          }
-          if (data.banned && data.ban) {
-            redirectToBan(data.ban);
-          } else {
-            clearCachedBan();
-          }
-        })
-        .catch(() => {
-          // Server still enforces bans on queue:join.
-        });
+    if (phase !== 'active') {
+      return;
     }
-
-    return () => {
-      active = false;
-    };
-  }, [getIdentity, redirectToBan]);
-
-  const emitSeenIfVisible = useCallback(
-    (list: ChatMessage[], currentPhase: ChatPhase) => {
-      if (currentPhase !== 'active') {
-        return;
-      }
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
-        return;
-      }
-      const latestStranger = [...list].reverse().find((m) => m.sender === 'stranger');
-      if (!latestStranger || latestStranger.id === lastSeenSentRef.current) {
-        return;
-      }
-      const socket = getChatSocket();
-      if (!socket.connected) {
-        return;
-      }
-      lastSeenSentRef.current = latestStranger.id;
-      socket.emit('chat:seen', { upToMessageId: latestStranger.id });
-    },
-    [],
-  );
-
-  // Trigger Seen status when new stranger messages arrive or when returning to the tab.
-  useEffect(() => {
-    emitSeenIfVisible(messages, phase);
-  }, [messages, phase, emitSeenIfVisible]);
+    const latestStranger = [...messages].reverse().find((m) => m.sender === 'stranger');
+    if (latestStranger) {
+      queueSeenBroadcast(latestStranger.id);
+    }
+  }, [messages, phase, queueSeenBroadcast]);
 
   useEffect(() => {
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        emitSeenIfVisible(messages, phase);
+      if (document.visibilityState === 'visible' && phaseRef.current === 'active') {
+        const latestStranger = [...messages].reverse().find((m) => m.sender === 'stranger');
+        if (latestStranger) {
+          queueSeenBroadcast(latestStranger.id);
+        }
       }
     };
     window.addEventListener('focus', handleVisibility);
@@ -480,7 +452,7 @@ export function ChatPage() {
       window.removeEventListener('focus', handleVisibility);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [messages, phase, emitSeenIfVisible]);
+  }, [messages, queueSeenBroadcast]);
 
   // Keep latest message visible when the mobile virtual keyboard opens.
   useEffect(() => {
@@ -504,7 +476,10 @@ export function ChatPage() {
     }
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target?.closest('[data-reaction-root="true"]') || target?.closest('[data-reaction-trigger="true"]')) {
+      if (
+        target?.closest('[data-reaction-root="true"]') ||
+        target?.closest('[data-reaction-trigger="true"]')
+      ) {
         return;
       }
       setOpenPickerMessageId(null);
@@ -513,404 +488,417 @@ export function ChatPage() {
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [openPickerMessageId]);
 
-  const joinQueue = useCallback(
-    (chosenRegion: RegionPreference, noticeToClear = true) => {
-      const socket = getChatSocket();
-      if (noticeToClear) {
-        setGateNotice(null);
-        setWaitingNotice(null);
-        setErrorBanner(null);
-      }
-      setSubmittingGate(true);
-      setEndReason(null);
-      setOpenPickerMessageId(null);
-      setWarningBanner(null);
-      clearMaskedHint();
-      clearRecentReportWindow();
-      clearConfirmNext();
-
-      const doJoin = () => {
-        const { deviceId } = getIdentity();
-        socket.emit(
-          'queue:join',
-          {
-            sessionToken: sessionTokenRef.current ?? undefined,
-            deviceId,
-            honeypot: honeypotRef.current || undefined,
-            region: chosenRegion,
-            ageConfirmed: ageRef.current,
-            rulesAccepted: rulesRef.current,
-          },
-          (ack) => {
-            setSubmittingGate(false);
-            if (!ack?.ok) {
-              if (ack?.ban) {
-                redirectToBan(ack.ban);
-                return;
-              }
-              setErrorBanner(ack?.error ?? 'Could not join the queue. Please try again.');
-              phaseRef.current = 'gate';
-              setPhase('gate');
-              return;
-            }
-            if (ack.sessionToken) {
-              sessionTokenRef.current = ack.sessionToken;
-              saveSessionToken(ack.sessionToken);
-            }
-            if (ack.countryCode !== undefined) {
-              setDetectedCountry(ack.countryCode);
-              setCountryChecked(true);
-            }
-            if (phaseRef.current !== 'active') {
-              phaseRef.current = 'waiting';
-              setPhase('waiting');
-            }
-          },
-        );
-      };
-
-      if (socket.connected) {
-        pendingJoinRegionRef.current = null;
-        doJoin();
-      } else {
-        pendingJoinRegionRef.current = chosenRegion;
-        socket.connect();
-      }
-    },
-    [
-      clearConfirmNext,
-      clearMaskedHint,
-      clearRecentReportWindow,
-      getIdentity,
-      redirectToBan,
-    ],
+  const startWaitingRef = useRef<(chosenRegion: RegionPreference, notice?: string | null) => void>(
+    () => undefined,
   );
 
-  // Connect Socket.IO and bind server-authoritative events.
-  useEffect(() => {
-    const socket = getChatSocket();
+  const joinRoom = useCallback(
+    (matchedRoomId: string, myUserId: string) => {
+      stopPolling();
+      teardownChannel(false);
+      clearConfirmNext();
+      clearMaskedHint();
+      clearRecentReportWindow();
+      clearPartnerTypingTimer();
 
-    const onConnect = () => {
-      setReconnecting(false);
-      setErrorBanner(null);
-
-      if (phaseRef.current === 'active' && sessionTokenRef.current) {
-        const { deviceId } = getIdentity();
-        socket.emit(
-          'session:resume',
-          { sessionToken: sessionTokenRef.current, deviceId },
-          (ack) => {
-            setResuming(false);
-            if (ack?.status === 'banned' && ack.ban) {
-              redirectToBan(ack.ban);
-              return;
-            }
-            if (ack?.ok && ack.status === 'active' && ack.snapshot) {
-              const snap = ack.snapshot;
-              sessionTokenRef.current = snap.sessionToken;
-              saveSessionToken(snap.sessionToken);
-              setRoomId(snap.roomId);
-              setRegion(snap.region);
-              setPartnerCountry(snap.partnerCountry);
-              setPartnerConnected(snap.partnerConnected);
-              if (snap.partnerGraceMs !== undefined) {
-                setPartnerGraceMs(snap.partnerGraceMs);
-              }
-              setMessages(snap.messages);
-              setSeenUpToId(snap.seenUpToId);
-              clearRecentReportWindow();
-              setPhase('active');
-              window.requestAnimationFrame(() => scrollToBottom(false));
-            } else {
-              clearActiveChat();
-              clearRecentReportWindow();
-              setRoomId(null);
-              setMessages([]);
-              setSeenUpToId(null);
-              setPartnerCountry(null);
-              phaseRef.current = 'gate';
-              setPhase('gate');
-              setGateNotice('Your previous chat ended while you were away.');
-            }
-          },
-        );
-      } else if (pendingJoinRegionRef.current) {
-        const queuedRegion = pendingJoinRegionRef.current;
-        pendingJoinRegionRef.current = null;
-        joinQueue(queuedRegion, false);
-      } else if (phaseRef.current === 'waiting') {
-        joinQueue(regionRef.current, false);
-      } else {
-        setResuming(false);
-      }
-    };
-
-    const onDisconnect = () => {
-      if (phaseRef.current === 'active' || phaseRef.current === 'waiting') {
-        setReconnecting(true);
-      }
-      setSubmittingGate(false);
-    };
-
-    const onConnectError = () => {
-      if (phaseRef.current === 'gate') {
-        pendingJoinRegionRef.current = null;
-        setSubmittingGate(false);
-        setErrorBanner('Could not reach the server. Check your connection and try again.');
-      } else {
-        setReconnecting(true);
-      }
-    };
-
-    const onHello = ({ countryCode }: { countryCode: string | null }) => {
-      setDetectedCountry(countryCode);
-      setCountryChecked(true);
-    };
-
-    const onWaiting = ({ region: queuedRegion }: { region: RegionPreference }) => {
-      setRegion(queuedRegion);
-      setRoomId(null);
-      setMessages([]);
-      setSeenUpToId(null);
-      setPartnerCountry(null);
-      setEndReason(null);
-      setSubmittingGate(false);
-      setPhase('waiting');
-    };
-
-    const onMatched = (payload: {
-      sessionToken: string;
-      roomId: string;
-      region: RegionPreference;
-      partnerCountry: CountryInfo | null;
-    }) => {
-      sessionTokenRef.current = payload.sessionToken;
-      saveSessionToken(payload.sessionToken);
+      partnerUserIdRef.current = null;
+      partnerPresentOnceRef.current = false;
       lastSeenSentRef.current = null;
       seenIncomingIdsRef.current.clear();
-      setRoomId(payload.roomId);
-      setRegion(payload.region);
-      setPartnerCountry(payload.partnerCountry);
-      setPartnerConnected(true);
+      sentTimestampsRef.current = [];
+      lastSentAtRef.current = 0;
+      lastRoomIdForReportRef.current = matchedRoomId;
+
+      setRoomId(matchedRoomId);
+      setPartnerCountry(null);
       setMessages([]);
       setSeenUpToId(null);
       setDraft('');
-      setEndReason(null);
       setErrorBanner(null);
       setGateNotice(null);
       setWaitingNotice(null);
-      setWarningBanner(null);
-      clearMaskedHint();
-      clearRecentReportWindow();
-      setSubmittingGate(false);
-      setResuming(false);
+      setReconnecting(false);
       setOpenPickerMessageId(null);
-      setPartnerTyping(false);
-      clearConfirmNext();
       phaseRef.current = 'active';
       setPhase('active');
+
       if (settingsRef.current.soundEnabled) {
         playMatchChime();
       }
       if (settingsRef.current.alertsEnabled) {
         showPrivateBrowserAlert('matched');
       }
-    };
 
-    const onMessage = (incoming: ChatMessage) => {
-      const alreadySeen = seenIncomingIdsRef.current.has(incoming.id);
-      if (!alreadySeen) {
-        seenIncomingIdsRef.current.add(incoming.id);
+      const sendHello = (targetChannel: RealtimeChannel) => {
+        void targetChannel.send({
+          type: 'broadcast',
+          event: 'hello',
+          payload: {
+            userId: myUserId,
+            country: detectedCountryRef.current,
+          },
+        });
+      };
+
+      const channel = supabase.channel(`room:${matchedRoomId}`, {
+        config: {
+          broadcast: { self: false, ack: false },
+          presence: { key: myUserId },
+        },
+      });
+      channelRef.current = channel;
+
+      channel.on('broadcast', { event: 'hello' }, ({ payload }) => {
+        if (channelRef.current !== channel || phaseRef.current !== 'active') {
+          return;
+        }
+        const remoteId = typeof payload?.userId === 'string' ? payload.userId : '';
+        const remoteCountry = typeof payload?.country === 'string' ? payload.country : '';
+        if (remoteId && remoteId !== myUserId) {
+          if (isUserBlocked(remoteId)) {
+            teardownChannel(true);
+            startWaitingRef.current(regionRef.current, 'Finding someone else…');
+            return;
+          }
+          partnerUserIdRef.current = remoteId;
+        }
+        if (isValidCountryCode(remoteCountry)) {
+          setPartnerCountry(buildCountryInfo(remoteCountry));
+        }
+      });
+
+      channel.on('broadcast', { event: 'msg' }, ({ payload }) => {
+        if (channelRef.current !== channel || phaseRef.current !== 'active') {
+          return;
+        }
+        const msgId = typeof payload?.id === 'string' ? payload.id.slice(0, 64) : '';
+        const rawText = typeof payload?.text === 'string' ? payload.text.slice(0, MAX_MESSAGE_LENGTH) : '';
+        if (!msgId || !rawText.trim()) {
+          return;
+        }
+        if (seenIncomingIdsRef.current.has(msgId)) {
+          return;
+        }
+        seenIncomingIdsRef.current.add(msgId);
         if (seenIncomingIdsRef.current.size > 1200) {
           seenIncomingIdsRef.current.clear();
-          seenIncomingIdsRef.current.add(incoming.id);
+          seenIncomingIdsRef.current.add(msgId);
         }
-      }
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === incoming.id)) {
-          return prev;
+
+        // Apply browser safety filters on receive as well.
+        if (matchesWordList(rawText, DEFAULT_WORD_LIST.severe)) {
+          return;
         }
-        return [...prev, incoming];
-      });
-      if (!alreadySeen && incoming.sender === 'stranger') {
+        const maskedResult = maskContactInfo(rawText);
+        const mildFlagged = Boolean(matchesWordList(maskedResult.text, DEFAULT_WORD_LIST.mild));
+        clearPartnerTypingTimer();
+
+        const incoming: ChatMessage = {
+          id: msgId,
+          sender: 'stranger',
+          text: maskedResult.text,
+          sentAt: Date.now(),
+          reactions: { mine: null, stranger: null },
+          masked: maskedResult.masked,
+          mildFlagged,
+        };
+
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === msgId)) {
+            return prev;
+          }
+          return [...prev, incoming].slice(-MAX_ROOM_MESSAGES);
+        });
+
         if (settingsRef.current.soundEnabled) {
           playMessageChime();
         }
         if (settingsRef.current.alertsEnabled) {
           showPrivateBrowserAlert('message');
         }
-      }
-      if (isNearBottomRef.current) {
-        window.requestAnimationFrame(() => scrollToBottom(true));
-      } else {
-        setShowJumpToLatest(true);
-      }
-    };
+        if (isNearBottomRef.current) {
+          window.requestAnimationFrame(() => scrollToBottom(true));
+        } else {
+          setShowJumpToLatest(true);
+        }
+      });
 
-    const onReaction = ({
-      messageId,
-      reactions,
-    }: {
-      messageId: string;
-      reactions: ChatMessage['reactions'];
-    }) => {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === messageId ? { ...m, reactions } : m)),
-      );
-    };
+      channel.on('broadcast', { event: 'typing' }, ({ payload }) => {
+        if (channelRef.current !== channel || phaseRef.current !== 'active') {
+          return;
+        }
+        const isTyping = Boolean(payload?.typing);
+        if (partnerTypingTimerRef.current !== null) {
+          window.clearTimeout(partnerTypingTimerRef.current);
+          partnerTypingTimerRef.current = null;
+        }
+        setPartnerTyping(isTyping);
+        if (isTyping) {
+          partnerTypingTimerRef.current = window.setTimeout(() => {
+            setPartnerTyping(false);
+            partnerTypingTimerRef.current = null;
+          }, 4000);
+        }
+      });
 
-    const onSeen = ({ upToMessageId }: { upToMessageId: string }) => {
-      setSeenUpToId(upToMessageId);
-    };
+      channel.on('broadcast', { event: 'seen' }, ({ payload }) => {
+        if (channelRef.current !== channel || phaseRef.current !== 'active') {
+          return;
+        }
+        if (typeof payload?.upToMessageId === 'string' && payload.upToMessageId) {
+          setSeenUpToId(payload.upToMessageId);
+        }
+      });
 
-    const onPartnerStatus = ({ connected, graceMs }: { connected: boolean; graceMs?: number }) => {
-      setPartnerConnected(connected);
-      if (graceMs !== undefined) {
-        setPartnerGraceMs(graceMs);
-      }
-    };
+      channel.on('broadcast', { event: 'react' }, ({ payload }) => {
+        if (channelRef.current !== channel || phaseRef.current !== 'active') {
+          return;
+        }
+        const messageId = typeof payload?.messageId === 'string' ? payload.messageId : '';
+        const emojiRaw = payload?.emoji;
+        if (!messageId) {
+          return;
+        }
+        const nextEmoji: ReactionEmoji | null = isAllowedReaction(emojiRaw) ? emojiRaw : null;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  reactions: {
+                    ...m.reactions,
+                    stranger: m.reactions.stranger === nextEmoji ? null : nextEmoji,
+                  },
+                }
+              : m,
+          ),
+        );
+      });
 
-    const onEnded = ({
-      reason,
-      canReportRecent: allowRecent,
-    }: {
-      reason: ChatEndReason;
-      canReportRecent?: boolean;
-    }) => {
-      clearActiveChat();
+      channel.on('broadcast', { event: 'leave' }, () => {
+        if (channelRef.current !== channel) {
+          return;
+        }
+        endRoomByPartner();
+      });
+
+      channel.on('presence', { event: 'sync' }, () => {
+        if (channelRef.current !== channel || phaseRef.current !== 'active') {
+          return;
+        }
+        const state = channel.presenceState();
+        const hasOther = Object.keys(state).some((key) => key !== myUserId);
+        if (hasOther) {
+          partnerPresentOnceRef.current = true;
+        }
+      });
+
+      channel.on('presence', { event: 'join' }, ({ key }) => {
+        if (channelRef.current !== channel || phaseRef.current !== 'active') {
+          return;
+        }
+        if (key && key !== myUserId) {
+          partnerPresentOnceRef.current = true;
+          sendHello(channel);
+        }
+      });
+
+      channel.on('presence', { event: 'leave' }, ({ key }) => {
+        if (channelRef.current !== channel || phaseRef.current !== 'active') {
+          return;
+        }
+        if (key && key !== myUserId) {
+          const state = channel.presenceState();
+          const stillPresent = Object.keys(state).some((k) => k !== myUserId);
+          if (!stillPresent && partnerPresentOnceRef.current) {
+            endRoomByPartner();
+          }
+        }
+      });
+
+      channel.subscribe((status) => {
+        if (channelRef.current !== channel) {
+          return;
+        }
+        if (status === 'SUBSCRIBED') {
+          setReconnecting(false);
+          void channel.track({
+            userId: myUserId,
+            country: detectedCountryRef.current,
+          });
+          sendHello(channel);
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setReconnecting(true);
+        }
+      });
+    },
+    [
+      clearConfirmNext,
+      clearMaskedHint,
+      clearPartnerTypingTimer,
+      clearRecentReportWindow,
+      endRoomByPartner,
+      scrollToBottom,
+      stopPolling,
+      teardownChannel,
+    ],
+  );
+
+  const startWaiting = useCallback(
+    (chosenRegion: RegionPreference, notice: string | null = null) => {
+      stopPolling();
+      teardownChannel(false);
       clearConfirmNext();
-      setLeaveSheetOpen(false);
-      setOpenPickerMessageId(null);
-      setPartnerConnected(false);
-      setEndReason(reason);
+      clearMaskedHint();
+      clearPartnerTypingTimer();
       clearRecentReportWindow();
-      if (allowRecent) {
-        setCanReportRecent(true);
-        recentReportTimerRef.current = window.setTimeout(() => {
-          setCanReportRecent(false);
-          recentReportTimerRef.current = null;
-        }, RECENT_ROOM_REPORT_WINDOW_MS);
-      }
-      phaseRef.current = 'ended';
-      setPhase('ended');
-      window.requestAnimationFrame(() => scrollToBottom(true));
-    };
 
-    const onError = ({ message }: { message: string }) => {
-      setErrorBanner(message);
-    };
+      setSubmittingGate(true);
+      setErrorBanner(null);
+      setGateNotice(null);
+      setWaitingNotice(notice);
+      setRoomId(null);
+      setPartnerCountry(null);
+      setMessages([]);
+      setSeenUpToId(null);
+      setDraft('');
+      setReconnecting(false);
+      setOpenPickerMessageId(null);
 
-    const onSafetyWarning = ({ message }: { message: string }) => {
-      setWarningBanner(message);
-    };
+      const loopId = matchLoopIdRef.current;
 
-    const onAgeReminder = () => {
-      setAgeReminderOpen(true);
-    };
+      const runAuthAndPoll = async () => {
+        const authResult = await ensureAnonymousSession();
+        if (matchLoopIdRef.current !== loopId) {
+          return;
+        }
+        if ('error' in authResult) {
+          setSubmittingGate(false);
+          setErrorBanner(authResult.error);
+          phaseRef.current = 'gate';
+          setPhase('gate');
+          return;
+        }
 
-    const onSelfHarm = () => {
-      setSupportPopupOpen(true);
-    };
+        myUserIdRef.current = authResult.userId;
+        setSubmittingGate(false);
+        phaseRef.current = 'waiting';
+        setPhase('waiting');
 
-    const onBanned = (ban: BanInfo) => {
-      redirectToBan(ban);
-    };
+        const pollOnce = async () => {
+          if (matchLoopIdRef.current !== loopId || phaseRef.current !== 'waiting') {
+            return;
+          }
+          const scope = regionRef.current === 'bd' ? 'bd' : 'world';
+          const { data, error } = await supabase.rpc('find_match', {
+            p_scope: scope,
+            p_country: detectedCountryRef.current,
+          });
 
-    socket.on('connect', onConnect);
-    socket.on('disconnect', onDisconnect);
-    socket.on('connect_error', onConnectError);
-    socket.on('session:hello', onHello);
-    socket.on('queue:waiting', onWaiting);
-    socket.on('chat:matched', onMatched);
-    socket.on('chat:message', onMessage);
-    socket.on('chat:reaction', onReaction);
-    socket.on('chat:seen', onSeen);
-    socket.on('partner:status', onPartnerStatus);
-    socket.on('chat:ended', onEnded);
-    socket.on('chat:error', onError);
-    socket.on('safety:warning', onSafetyWarning);
-    socket.on('safety:age-reminder', onAgeReminder);
-    socket.on('safety:self-harm', onSelfHarm);
-    socket.on('safety:banned', onBanned);
+          if (matchLoopIdRef.current !== loopId || phaseRef.current !== 'waiting') {
+            return;
+          }
 
-    if (socket.connected) {
-      onConnect();
-    } else {
-      socket.connect();
-    }
+          if (error) {
+            setReconnecting(true);
+          } else {
+            setReconnecting(false);
+            if (typeof data === 'string' && data.length > 0) {
+              joinRoom(data, authResult.userId);
+              return;
+            }
+          }
 
-    return () => {
-      socket.off('connect', onConnect);
-      socket.off('disconnect', onDisconnect);
-      socket.off('connect_error', onConnectError);
-      socket.off('session:hello', onHello);
-      socket.off('queue:waiting', onWaiting);
-      socket.off('chat:matched', onMatched);
-      socket.off('chat:message', onMessage);
-      socket.off('chat:reaction', onReaction);
-      socket.off('chat:seen', onSeen);
-      socket.off('partner:status', onPartnerStatus);
-      socket.off('chat:ended', onEnded);
-      socket.off('chat:error', onError);
-      socket.off('safety:warning', onSafetyWarning);
-      socket.off('safety:age-reminder', onAgeReminder);
-      socket.off('safety:self-harm', onSelfHarm);
-      socket.off('safety:banned', onBanned);
-    };
-  }, [
-    clearConfirmNext,
-    clearMaskedHint,
-    clearRecentReportWindow,
-    getIdentity,
-    joinQueue,
-    redirectToBan,
-    scrollToBottom,
-  ]);
+          pollTimerRef.current = window.setTimeout(() => {
+            void pollOnce();
+          }, MATCH_POLL_INTERVAL_MS);
+        };
 
-  // Notify server on page close / reload so the 10-second close grace window applies.
+        void pollOnce();
+      };
+
+      void runAuthAndPoll();
+    },
+    [
+      clearConfirmNext,
+      clearMaskedHint,
+      clearPartnerTypingTimer,
+      clearRecentReportWindow,
+      joinRoom,
+      stopPolling,
+      teardownChannel,
+    ],
+  );
+
+  startWaitingRef.current = startWaiting;
+
+  // Cleanup waiting row or live room on page close / reload.
   useEffect(() => {
     const handlePageHide = () => {
-      if (phaseRef.current === 'active' || phaseRef.current === 'waiting') {
-        sendUnloadBeacon(sessionTokenRef.current);
+      if (phaseRef.current === 'waiting') {
+        cancelServerWait();
+      } else if (phaseRef.current === 'active') {
+        teardownChannel(true);
       }
     };
     window.addEventListener('pagehide', handlePageHide);
     return () => window.removeEventListener('pagehide', handlePageHide);
-  }, []);
+  }, [cancelServerWait, teardownChannel]);
 
-  // Cleanup on SPA unmount: leave queue or signal short close grace.
+  // Cleanup on SPA unmount.
   useEffect(() => {
     return () => {
+      stopPolling();
       clearConfirmNext();
       clearMaskedHint();
+      clearPartnerTypingTimer();
       clearRecentReportWindow();
       if (saveNoticeTimerRef.current !== null) {
         window.clearTimeout(saveNoticeTimerRef.current);
         saveNoticeTimerRef.current = null;
       }
-      const socket = getChatSocket();
-      if (phaseRef.current === 'waiting' && socket.connected) {
-        socket.emit('queue:cancel');
-      } else if (phaseRef.current === 'active') {
-        sendUnloadBeacon(sessionTokenRef.current);
-        if (socket.connected) {
-          socket.emit('session:pagehide');
-        }
+      if (phaseRef.current === 'waiting') {
+        cancelServerWait();
       }
-      if (socket.connected) {
-        socket.disconnect();
-      }
+      teardownChannel(phaseRef.current === 'active');
     };
-  }, [clearConfirmNext, clearMaskedHint, clearRecentReportWindow]);
+  }, [
+    cancelServerWait,
+    clearConfirmNext,
+    clearMaskedHint,
+    clearPartnerTypingTimer,
+    clearRecentReportWindow,
+    stopPolling,
+    teardownChannel,
+  ]);
 
   const draftBlockedHint = useMemo(() => {
     if (phase !== 'active' || draft.trim().length === 0) {
       return null;
     }
-    return matchesWordList(draft, severeWords)
+    return matchesWordList(draft, DEFAULT_WORD_LIST.severe)
       ? 'Remove severe or explicit wording before sending.'
       : null;
-  }, [draft, phase, severeWords]);
+  }, [draft, phase]);
+
+  const handleTypingChange = useCallback((isTyping: boolean) => {
+    if (phaseRef.current !== 'active' || !channelRef.current) {
+      return;
+    }
+    const now = Date.now();
+    if (isTyping && now - lastTypingEmitAtRef.current < TYPING_THROTTLE_MS) {
+      return;
+    }
+    if (!isTyping && now - lastTypingEmitAtRef.current < 300) {
+      return;
+    }
+    lastTypingEmitAtRef.current = now;
+    void channelRef.current.send({
+      type: 'broadcast',
+      event: 'typing',
+      payload: { typing: isTyping },
+    });
+  }, []);
 
   const handleNextTap = useCallback(() => {
     if (phaseRef.current !== 'active') {
@@ -930,28 +918,9 @@ export function ChatPage() {
     }
 
     clearConfirmNext();
-    clearActiveChat();
-    clearMaskedHint();
-    clearRecentReportWindow();
-    setMessages([]);
-    setSeenUpToId(null);
-    setRoomId(null);
-    setPartnerCountry(null);
-    setPartnerTyping(false);
-    setDraft('');
-    setWaitingNotice(null);
-    setWarningBanner(null);
-    setErrorBanner(null);
-    phaseRef.current = 'waiting';
-    setPhase('waiting');
-
-    const socket = getChatSocket();
-    if (socket.connected) {
-      socket.emit('chat:next', { region: regionRef.current });
-    } else {
-      joinQueue(regionRef.current);
-    }
-  }, [clearConfirmNext, clearMaskedHint, clearRecentReportWindow, confirmNextArmed, joinQueue]);
+    teardownChannel(true);
+    startWaiting(regionRef.current);
+  }, [clearConfirmNext, confirmNextArmed, startWaiting, teardownChannel]);
 
   // Desktop shortcut: press Esc twice to move to the next stranger.
   useEffect(() => {
@@ -997,23 +966,18 @@ export function ChatPage() {
   ]);
 
   const handleCancelQueue = () => {
-    pendingJoinRegionRef.current = null;
-    const socket = getChatSocket();
-    if (socket.connected) {
-      socket.emit('queue:cancel');
-    }
+    stopPolling();
+    cancelServerWait();
     setSubmittingGate(false);
     setWaitingNotice(null);
+    setReconnecting(false);
     phaseRef.current = 'gate';
     setPhase('gate');
   };
 
   const handleSwitchWorldwide = () => {
+    regionRef.current = 'worldwide';
     setRegion('worldwide');
-    const socket = getChatSocket();
-    if (socket.connected) {
-      socket.emit('queue:update-region', { region: 'worldwide' });
-    }
   };
 
   const exitChatTo = (destination: 'gate' | 'home', notice?: string) => {
@@ -1026,24 +990,26 @@ export function ChatPage() {
     setSaveConfirmOpen(false);
     setSavedChatsOpen(false);
     clearConfirmNext();
-    clearActiveChat();
     clearMaskedHint();
+    clearPartnerTypingTimer();
     clearRecentReportWindow();
-    const socket = getChatSocket();
-    if (socket.connected && phaseRef.current === 'active') {
-      socket.emit('chat:leave');
+    stopPolling();
+    if (phaseRef.current === 'waiting') {
+      cancelServerWait();
     }
+    teardownChannel(phaseRef.current === 'active');
+
     setRoomId(null);
     setMessages([]);
     setSeenUpToId(null);
     setPartnerCountry(null);
-    setPartnerTyping(false);
     setDraft('');
-    setEndReason(null);
-    setWarningBanner(null);
     setErrorBanner(null);
     setWaitingNotice(null);
+    setReconnecting(false);
+    partnerUserIdRef.current = null;
     phaseRef.current = 'gate';
+
     if (destination === 'home') {
       navigate('/');
       return;
@@ -1071,155 +1037,154 @@ export function ChatPage() {
     setBlockSheetOpen(true);
   };
 
-  const handleSubmitReport = (reason: ReportReason, note: string) => {
-    const socket = getChatSocket();
-    if (!socket.connected) {
-      setReportError('Could not reach the server. Check your connection and try again.');
+  const handleSubmitReport = async (reason: ReportReason, note: string) => {
+    const targetRoomId = roomIdRef.current ?? lastRoomIdForReportRef.current;
+    if (!targetRoomId) {
+      setReportError('Could not find the active chat to report.');
       return;
     }
     setReportSubmitting(true);
     setReportError(null);
-    socket.emit('chat:report', { reason, note }, (ack) => {
-      setReportSubmitting(false);
-      if (!ack?.ok) {
-        setReportError(ack?.error ?? 'Could not submit your report. Please try again.');
-        return;
-      }
-      setReportSheetOpen(false);
-      setMenuOpen(false);
-      clearActiveChat();
-      clearConfirmNext();
-      clearMaskedHint();
-      clearRecentReportWindow();
-      setRoomId(null);
-      setMessages([]);
-      setSeenUpToId(null);
-      setPartnerCountry(null);
-      setPartnerTyping(false);
-      setDraft('');
-      setEndReason(null);
-      setWarningBanner(null);
-      setErrorBanner(null);
 
-      setWaitingNotice('Report submitted. Finding someone new…');
-      phaseRef.current = 'waiting';
-      setPhase('waiting');
+    const last50 = messages.slice(-REPORT_CONTEXT_MESSAGES).map((m) => ({
+      id: m.id,
+      sender: m.sender,
+      text: m.text,
+      sentAt: m.sentAt,
+    }));
+
+    const payloadMessages = note
+      ? [...last50, { id: 'reporter_note', sender: 'system', text: note, sentAt: Date.now() }]
+      : last50;
+
+    const { error } = await supabase.from('reports').insert({
+      room_id: targetRoomId,
+      reason: reason.slice(0, 40),
+      messages: payloadMessages,
     });
+
+    setReportSubmitting(false);
+    if (error) {
+      setReportError('Could not submit your report. Please try again.');
+      return;
+    }
+
+    exitChatTo('gate', 'Report submitted. This chat has ended.');
   };
 
   const handleConfirmBlock = () => {
-    const socket = getChatSocket();
-    if (!socket.connected) {
-      setBlockSheetOpen(false);
-      setErrorBanner('Could not reach the server. Check your connection and try again.');
-      return;
-    }
     setBlockSubmitting(true);
-    socket.emit('chat:block', (ack) => {
-      setBlockSubmitting(false);
-      setBlockSheetOpen(false);
-      setMenuOpen(false);
-      if (!ack?.ok) {
-        setErrorBanner(ack?.error ?? 'Could not block this person.');
-        return;
-      }
-      clearActiveChat();
-      clearConfirmNext();
-      clearMaskedHint();
-      clearRecentReportWindow();
-      setRoomId(null);
-      setMessages([]);
-      setSeenUpToId(null);
-      setPartnerCountry(null);
-      setDraft('');
-      setEndReason(null);
-      setWarningBanner(null);
-      setErrorBanner(null);
-      setWaitingNotice(null);
-      setGateNotice('Person blocked. You will not be matched again while the server runs.');
-      phaseRef.current = 'gate';
-      setPhase('gate');
-    });
+    if (partnerUserIdRef.current) {
+      blockUserId(partnerUserIdRef.current);
+    }
+    setBlockSubmitting(false);
+    exitChatTo('gate', 'Person blocked. You will not be matched again for 30 days.');
   };
 
-  const handleSendMessage = (metrics: DraftMetrics) => {
-    const trimmed = draft.trim();
+  const handleSendMessage = (_metrics: DraftMetrics) => {
+    const trimmed = draft.trim().slice(0, MAX_MESSAGE_LENGTH);
     if (!trimmed || phase !== 'active' || reconnecting || draftBlockedHint) {
       return;
     }
-    const socket = getChatSocket();
-    if (!socket.connected) {
+    if (!channelRef.current) {
       setReconnecting(true);
       return;
     }
 
-    const clientMessageId = createClientMessageId();
-    const optimistic: ChatMessage = {
-      id: `pending_${clientMessageId}`,
-      clientMessageId,
+    const now = Date.now();
+    if (now - lastSentAtRef.current < MIN_MESSAGE_INTERVAL_MS) {
+      setErrorBanner('Please wait a moment before sending another message.');
+      return;
+    }
+    const recentWindow = sentTimestampsRef.current.filter((ts) => now - ts < 60_000);
+    if (recentWindow.length >= MAX_MESSAGES_PER_MINUTE) {
+      setErrorBanner('You are sending messages too fast. Please pause for a moment.');
+      return;
+    }
+
+    if (detectSelfHarm(trimmed)) {
+      setDraft('');
+      setSupportPopupOpen(true);
+      return;
+    }
+    if (detectUnderage(trimmed)) {
+      setDraft('');
+      setAgeReminderOpen(true);
+      return;
+    }
+    if (matchesWordList(trimmed, DEFAULT_WORD_LIST.severe)) {
+      setErrorBanner('Remove severe or explicit wording before sending.');
+      return;
+    }
+
+    const maskedResult = maskContactInfo(trimmed);
+    const mildFlagged = Boolean(matchesWordList(maskedResult.text, DEFAULT_WORD_LIST.mild));
+    const messageId = createClientMessageId();
+
+    lastSentAtRef.current = now;
+    sentTimestampsRef.current = [...recentWindow, now];
+
+    const outgoing: ChatMessage = {
+      id: messageId,
+      clientMessageId: messageId,
       sender: 'me',
-      text: trimmed,
-      sentAt: Date.now(),
+      text: maskedResult.text,
+      sentAt: now,
       reactions: { mine: null, stranger: null },
-      pending: true,
+      masked: maskedResult.masked,
+      mildFlagged,
     };
 
     setDraft('');
     setErrorBanner(null);
     setOpenPickerMessageId(null);
-    setMessages((prev) => [...prev, optimistic]);
+    setMessages((prev) => [...prev, outgoing].slice(-MAX_ROOM_MESSAGES));
     window.requestAnimationFrame(() => scrollToBottom(true));
 
-    socket.emit('chat:send', { clientMessageId, text: trimmed, metrics }, (ack) => {
-      if (ack?.ok && ack.message) {
-        const confirmed = ack.message;
-        setMessages((prev) => {
-          const withoutDup = prev.filter(
-            (m) => m.id !== confirmed.id && m.id !== optimistic.id,
-          );
-          return [...withoutDup, confirmed];
-        });
-        if (ack.masked) {
-          setMaskedHint(true);
-          if (maskedHintTimerRef.current !== null) {
-            window.clearTimeout(maskedHintTimerRef.current);
-          }
-          maskedHintTimerRef.current = window.setTimeout(() => {
-            setMaskedHint(false);
-            maskedHintTimerRef.current = null;
-          }, 6000);
-        }
-        return;
+    if (maskedResult.masked) {
+      setMaskedHint(true);
+      if (maskedHintTimerRef.current !== null) {
+        window.clearTimeout(maskedHintTimerRef.current);
       }
+      maskedHintTimerRef.current = window.setTimeout(() => {
+        setMaskedHint(false);
+        maskedHintTimerRef.current = null;
+      }, 6000);
+    }
 
-      setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
-      if (ack?.selfHarmSupport) {
-        setSupportPopupOpen(true);
-        return;
-      }
-      if (ack?.ageReminder) {
-        setAgeReminderOpen(true);
-        return;
-      }
-      if (ack?.ban) {
-        redirectToBan(ack.ban);
-        return;
-      }
-      setDraft((current) => (current.length === 0 ? trimmed : current));
-      setErrorBanner(ack?.error ?? 'Message could not be sent.');
+    void channelRef.current.send({
+      type: 'broadcast',
+      event: 'msg',
+      payload: { id: messageId, text: maskedResult.text },
     });
   };
 
   const handleReact = (messageId: string, emoji: ReactionEmoji) => {
     setOpenPickerMessageId(null);
-    if (phase !== 'active') {
+    if (phase !== 'active' || !channelRef.current) {
       return;
     }
-    const socket = getChatSocket();
-    if (!socket.connected) {
-      return;
-    }
-    socket.emit('chat:react', { messageId, emoji });
+    let nextEmoji: ReactionEmoji | null = emoji;
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== messageId) {
+          return m;
+        }
+        nextEmoji = m.reactions.mine === emoji ? null : emoji;
+        return {
+          ...m,
+          reactions: {
+            ...m.reactions,
+            mine: nextEmoji,
+          },
+        };
+      }),
+    );
+    void channelRef.current.send({
+      type: 'broadcast',
+      event: 'react',
+      payload: { messageId, emoji: nextEmoji },
+    });
   };
 
   const handleScroll = () => {
@@ -1252,11 +1217,6 @@ export function ChatPage() {
     }
     return null;
   }, [messages, seenUpToId]);
-
-  const partnerWaitingCopy =
-    partnerGraceMs <= PAGEHIDE_GRACE_MS + 1000
-      ? 'The other person may have reloaded or closed the page — waiting a few seconds…'
-      : 'Connection lost — waiting up to 2 minutes for them to reconnect…';
 
   const canModerate = phase === 'active' || (phase === 'ended' && canReportRecent);
   const showDifferentCountry =
@@ -1348,7 +1308,7 @@ export function ChatPage() {
           </div>
         </header>
 
-        {/* Subtle status banners for reconnect / partner disconnect / warnings / save feedback */}
+        {/* Subtle status banners */}
         {reconnecting && (phase === 'active' || phase === 'waiting') && (
           <div
             role="status"
@@ -1356,43 +1316,6 @@ export function ChatPage() {
             className="shrink-0 border-b border-line bg-canvas-subtle px-4 py-2 text-center text-sm font-medium text-ink"
           >
             Connection dropped — reconnecting…
-          </div>
-        )}
-
-        {resuming && phase === 'active' && !reconnecting && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="shrink-0 border-b border-line bg-canvas-subtle px-4 py-2 text-center text-sm font-medium text-muted"
-          >
-            Restoring your chat…
-          </div>
-        )}
-
-        {phase === 'active' && !partnerConnected && !reconnecting && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="shrink-0 border-b border-line bg-terracotta-soft px-4 py-2 text-center text-sm font-medium text-terracotta-text"
-          >
-            {partnerWaitingCopy}
-          </div>
-        )}
-
-        {warningBanner && (phase === 'active' || phase === 'ended') && (
-          <div
-            role="alert"
-            className="flex shrink-0 items-center justify-between gap-3 border-b border-marigold/60 bg-canvas-subtle px-4 py-2 text-sm font-medium text-ink"
-          >
-            <span className="min-w-0 flex-1 text-center">{warningBanner}</span>
-            <button
-              type="button"
-              onClick={() => setWarningBanner(null)}
-              aria-label="Dismiss warning"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-hover hover:text-ink cursor-pointer"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
           </div>
         )}
 
@@ -1429,9 +1352,17 @@ export function ChatPage() {
         {errorBanner && (phase === 'active' || phase === 'ended') && (
           <div
             role="alert"
-            className="shrink-0 border-b border-terracotta/30 bg-terracotta-soft px-4 py-2 text-center text-sm font-medium text-terracotta-text"
+            className="flex shrink-0 items-center justify-between gap-3 border-b border-terracotta/30 bg-terracotta-soft px-4 py-2 text-sm font-medium text-terracotta-text"
           >
-            {errorBanner}
+            <span className="min-w-0 flex-1 text-center">{errorBanner}</span>
+            <button
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              aria-label="Dismiss error"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-terracotta-text transition-colors hover:bg-surface-hover cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           </div>
         )}
 
@@ -1450,8 +1381,10 @@ export function ChatPage() {
               onAgeChange={setAgeConfirmed}
               onRulesChange={setRulesAccepted}
               onSubmit={(honeypot) => {
-                honeypotRef.current = honeypot;
-                joinQueue(region);
+                if (honeypot.trim().length > 0) {
+                  return;
+                }
+                startWaiting(region);
               }}
             />
           )}
@@ -1525,9 +1458,7 @@ export function ChatPage() {
                       className="mt-7 flex flex-col items-center gap-2 text-center"
                     >
                       <p className="m-0 text-sm font-medium text-muted">
-                        {endReason === 'partner-timeout'
-                          ? 'Stranger left the chat'
-                          : 'Stranger left the chat'}
+                        Stranger left the chat
                       </p>
                       {canReportRecent && (
                         <div className="flex flex-wrap items-center justify-center gap-3">
@@ -1570,7 +1501,7 @@ export function ChatPage() {
               {phase === 'active' ? (
                 <ChatComposer
                   value={draft}
-                  disabled={reconnecting || resuming}
+                  disabled={reconnecting}
                   confirmNextArmed={confirmNextArmed}
                   inlineHint={draftBlockedHint}
                   placeholder={reconnecting ? 'Reconnecting…' : 'Type a message'}
@@ -1588,7 +1519,7 @@ export function ChatPage() {
                 <div className="shrink-0 bg-canvas px-4 pt-2 pb-4">
                   <button
                     type="button"
-                    onClick={() => joinQueue(region)}
+                    onClick={() => startWaiting(region)}
                     className="inline-flex min-h-[52px] w-full items-center justify-center rounded-full bg-marigold px-6 py-3 text-base font-semibold text-marigold-ink transition-colors hover:bg-marigold-hover cursor-pointer"
                   >
                     Find someone new
@@ -1635,8 +1566,8 @@ export function ChatPage() {
         title="Block this person?"
       >
         <p className="m-0 text-[15px] leading-relaxed text-muted">
-          Blocking ends this chat immediately and keeps you from being matched with this person
-          again while the block remains in server memory.
+          Blocking ends this chat immediately and skips matching with this person again on this
+          browser for 30 days.
         </p>
         <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
           <button
@@ -1686,7 +1617,9 @@ export function ChatPage() {
         submitting={reportSubmitting}
         error={reportError}
         onClose={() => setReportSheetOpen(false)}
-        onSubmit={handleSubmitReport}
+        onSubmit={(reason, note) => {
+          void handleSubmitReport(reason, note);
+        }}
       />
 
       {/* Private self-harm support popup */}

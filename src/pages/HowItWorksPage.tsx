@@ -16,7 +16,7 @@ const STEPS = [
   {
     number: '03',
     title: 'Wait for a live match',
-    body: 'While waiting, two tea cups clink gently (respecting your device’s reduced-motion setting). As soon as another compatible adult is ready, the server pairs you one-to-one. You can cancel anytime.',
+    body: 'While waiting, two tea cups clink gently (respecting your device’s reduced-motion setting). You join a temporary waiting list until another compatible adult is ready. You can cancel anytime.',
   },
   {
     number: '04',
@@ -49,7 +49,7 @@ const CONTROLS = [
   },
   {
     action: 'Report or block',
-    detail: 'Open the chat menu to report (ends the chat and logs up to the last 50 messages for review) or block (keeps you apart in server memory while active).',
+    detail: 'Open the chat menu to report (saves up to the last 50 messages for review and ends the chat) or block (skips that stranger on your device for 30 days).',
   },
 ];
 
@@ -105,32 +105,26 @@ export function HowItWorksPage() {
 
         <section className="space-y-4">
           <h2 className="m-0 font-display text-2xl font-bold tracking-tight text-ink">
-            Reconnects &amp; brief signal drops
+            Connections &amp; leaving cleanly
           </h2>
           <p className="m-0 text-base leading-relaxed text-muted">
-            Mobile networks drop for a few seconds all the time. If you refresh or briefly lose
-            signal during a chat, your browser keeps the active conversation in temporary session
-            storage for up to 2 minutes, and the server holds your seat so you can reconnect
-            without starting over:
+            Live messages travel directly through Supabase Realtime without being saved to a
+            database. Because rooms are ephemeral:
           </p>
           <ul className="m-0 list-disc space-y-2 pl-5 text-base leading-relaxed text-muted">
             <li>
-              <strong className="text-ink">Dropped connection:</strong> up to 2 minutes to come
-              back before the room closes automatically.
+              <strong className="text-ink">Partner disconnects:</strong> presence notices when a
+              stranger leaves or closes their tab and shows &ldquo;Stranger left the chat&rdquo;.
             </li>
             <li>
-              <strong className="text-ink">Closed tab or reloaded page:</strong> 10-second grace
-              window so a quick refresh can resume the chat.
+              <strong className="text-ink">Save before leaving:</strong> use &ldquo;Save chat on
+              this phone&rdquo; in the menu to keep a local copy on your device for 24 hours.
             </li>
             <li>
-              <strong className="text-ink">Tap Leave or Next:</strong> ends immediately and clears
-              the active chat from memory.
+              <strong className="text-ink">Tap End chat or Next:</strong> notifies the stranger and
+              ends the conversation immediately.
             </li>
           </ul>
-          <p className="m-0 text-base leading-relaxed text-muted">
-            Your chat partner sees a gentle notice when you are temporarily reconnecting, and the
-            conversation ends cleanly if the timer runs out.
-          </p>
         </section>
 
         <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-line pt-6">

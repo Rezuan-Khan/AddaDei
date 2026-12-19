@@ -17,7 +17,7 @@ const MUST_FOLLOW = [
   },
   {
     title: '4. No bots or automated scripts',
-    body: 'Do not connect bots, scrapers, AI auto-responders, or bulk-messaging tools to Adda Dei. Repeated automated behavior triggers server rate limits, message delays, cooldowns, and bans.',
+    body: 'Do not connect bots, scrapers, AI auto-responders, or bulk-messaging tools to Adda Dei. Automated flooding triggers message rate limits and blocks.',
   },
   {
     title: '5. Protect privacy—yours and theirs',
@@ -90,8 +90,8 @@ export function CommunityRulesPage() {
             What happens when rules are broken
           </h2>
           <p className="mt-2 m-0 text-base leading-relaxed text-muted">
-            Enforcement uses automatic in-memory safety checks, contact masking, rate limits, and
-            logged reports of up to the last 50 messages for review.
+            Enforcement uses automated send-and-receive safety checks, contact masking, rate limits,
+            and saved reports of up to the last 50 messages for safety review.
           </p>
           <dl className="mt-5 m-0 divide-y divide-line border-t border-line">
             {OUTCOMES.map((item) => (
@@ -115,10 +115,8 @@ export function CommunityRulesPage() {
             Think a restriction was a mistake?
           </h2>
           <p className="mt-2 m-0 text-base leading-relaxed text-muted">
-            Every active ban or cooldown comes with a Ban ID (for example,{' '}
-            <span className="font-mono text-base text-ink">AD-1A2B3-4C5D6</span>). You can submit
-            one appeal per Ban ID from the access-paused page while the temporary restriction record
-            is active in server memory.
+            If you believe a safety restriction or report happened by mistake, reach out via the
+            Support page and include the approximate time and what happened.
           </p>
           <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2">
             <Link

@@ -42,7 +42,7 @@ export function SupportPage() {
             defaultType="support"
             allowedTypes={['support', 'feature_request', 'feedback']}
             heading="Contact the Adda Dei team"
-            description="Submissions are held temporarily in server memory and may reset when the server restarts."
+            description="Keep your note short and do not include passwords or sensitive personal details."
           />
           <p className="m-0 text-base text-muted">
             Direct email: <strong className="text-ink">[CONTACT EMAIL]</strong>
@@ -125,8 +125,8 @@ export function FeedbackPage() {
             aria-hidden="true"
           />
           <p className="m-0 text-base leading-relaxed text-muted">
-            Ratings are completely optional and held only in temporary server memory alongside your
-            message. You do not need to share your email unless you want a follow-up.
+            Ratings are completely optional. You do not need to share your email unless you want a
+            follow-up.
           </p>
         </div>
 

@@ -29,7 +29,7 @@ const TYPE_META: Record<
     buttonLabel: 'Send feedback',
     successTitle: 'Thank you for your feedback',
     successBody:
-      'Your note has been received in temporary server memory. Thank you for helping make Adda Dei better.',
+      'Adda Dei runs as a static site without a form backend. For anything urgent or needing a reply, email [CONTACT EMAIL].',
   },
   support: {
     label: 'Support',
@@ -113,49 +113,18 @@ export function SubmissionForm({
       return;
     }
 
-    setSubmitting(true);
-    try {
-      const payload: Record<string, unknown> = {
-        type,
-        subject: trimmedSubject,
-        message: trimmedMessage,
-        honeypot,
-      };
-      if (trimmedEmail) {
-        payload.contactEmail = trimmedEmail;
-      }
-      if (type === 'feedback' && rating !== null) {
-        payload.rating = rating;
-      }
-
-      const res = await fetch('/api/submissions', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      let body: { ok?: boolean; error?: string } | null = null;
-      try {
-        body = (await res.json()) as { ok?: boolean; error?: string };
-      } catch {
-        body = null;
-      }
-
-      if (!res.ok || !body?.ok) {
-        setError(body?.error || 'Could not send your message right now. Please try again.');
-        return;
-      }
-
+    if (honeypot.trim().length > 0) {
       setSubmittedType(type);
-      setSubject('');
-      setMessage('');
-      setContactEmail('');
-      setRating(null);
-    } catch {
-      setError('Network error while sending. Check your connection and try again.');
-    } finally {
-      setSubmitting(false);
+      return;
     }
+
+    setSubmitting(true);
+    setSubmittedType(type);
+    setSubject('');
+    setMessage('');
+    setContactEmail('');
+    setRating(null);
+    setSubmitting(false);
   };
 
   if (submittedType) {
@@ -332,8 +301,7 @@ export function SubmissionForm({
           className="min-h-[48px] w-full rounded-xl border border-line-strong bg-canvas px-3.5 py-2.5 text-base text-ink placeholder:text-muted/75"
         />
         <p className="mt-1.5 m-0 text-base leading-relaxed text-muted">
-          Only needed if you would like a reply. Submissions stay in server memory temporarily and
-          are never linked to any chat.
+          Only needed if you would like a reply. Never linked to any chat.
         </p>
       </div>
 

@@ -55,9 +55,10 @@ export function AboutPage() {
           <p className="m-0 text-base leading-relaxed text-muted">
             We designed Adda Dei around that exact feeling. Warm surfaces instead of harsh neon,
             generous typography that renders Bangla naturally alongside English, steady automated
-            guardrails on the server, and live chats that vanish from active memory the moment a
-            conversation ends. There is nothing to install, nothing to customize for strangers, and
-            no algorithm trying to keep you hooked longer than you want to stay.
+            guardrails on both send and receive, and live chats that travel through Supabase Realtime
+            and vanish the moment a conversation ends. There is nothing to install, nothing to
+            customize for strangers, and no algorithm trying to keep you hooked longer than you want
+            to stay.
           </p>
         </section>
 
@@ -83,11 +84,11 @@ export function AboutPage() {
           </h2>
           <p className="m-0 text-base leading-relaxed text-muted">
             The simplest way to protect private conversations is not to collect them in the first
-            place. Normal live messages stay only in server memory while both people are connected.
-            When either person presses Leave or Next, or when a brief reconnect window expires, the
-            room is cleared from memory. There is no user database, no signup form, and no hidden
+            place. Normal live messages travel through Supabase Realtime while both people are
+            connected and are never stored in a database. Matching uses only a temporary waiting
+            list that clears stale entries after 15 seconds. There is no signup form and no hidden
             archive of ordinary chats. Only when someone explicitly reports a conversation are up to
-            the last 50 messages logged for safety review.
+            the last 50 messages saved for safety review.
           </p>
           <p className="m-0 text-base leading-relaxed text-muted">
             Whether you choose to match only within Bangladesh or open your chat to adults around

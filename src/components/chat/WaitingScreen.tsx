@@ -18,11 +18,17 @@ export function WaitingScreen({
   onSwitchWorldwide,
 }: WaitingScreenProps) {
   const [waitedLong, setWaitedLong] = useState(false);
+  const [stillLooking, setStillLooking] = useState(false);
 
   useEffect(() => {
     setWaitedLong(false);
-    const timer = window.setTimeout(() => setWaitedLong(true), 12_000);
-    return () => window.clearTimeout(timer);
+    setStillLooking(false);
+    const hintTimer = window.setTimeout(() => setWaitedLong(true), 12_000);
+    const stillTimer = window.setTimeout(() => setStillLooking(true), 60_000);
+    return () => {
+      window.clearTimeout(hintTimer);
+      window.clearTimeout(stillTimer);
+    };
   }, [region]);
 
   return (
@@ -36,7 +42,7 @@ export function WaitingScreen({
         aria-live="polite"
         className="mt-5 m-0 font-display text-2xl font-bold tracking-tight text-balance text-ink sm:text-[26px]"
       >
-        {reconnecting ? 'Reconnecting…' : 'Finding someone…'}
+        {reconnecting ? 'Reconnecting…' : stillLooking ? 'Still looking...' : 'Finding someone…'}
       </h2>
       <p className="mt-2 m-0 text-sm text-muted">
         {region === 'bd' ? 'Only Bangladesh' : 'Anyone worldwide'}

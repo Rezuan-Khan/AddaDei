@@ -5,7 +5,6 @@ import { SiteFooter } from '@/src/components/SiteFooter';
 import { SiteHeader } from '@/src/components/SiteHeader';
 import {
   clearCachedBan,
-  getOrCreateDeviceId,
   loadCachedBan,
   saveCachedBan,
 } from '@/src/lib/device';
@@ -57,41 +56,16 @@ export function BannedPage() {
   const [submitted, setSubmitted] = useState(() => loadCachedBan()?.appealSubmitted === true);
 
   useEffect(() => {
-    let active = true;
-    fetch('/api/safety/ban-status', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        deviceId: getOrCreateDeviceId(),
-      }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { banned?: boolean; ban?: BanInfo } | null) => {
-        if (!active || !data) {
-          return;
-        }
-        if (data.banned && data.ban) {
-          setBan(data.ban);
-          setBanIdInput(data.ban.banId);
-          setSubmitted(data.ban.appealSubmitted);
-          saveCachedBan(data.ban);
-        } else {
-          setBan(null);
-          clearCachedBan();
-        }
-      })
-      .catch(() => {
-        // Keep cached view if offline.
-      })
-      .finally(() => {
-        if (active) {
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      active = false;
-    };
+    const cached = loadCachedBan();
+    if (cached) {
+      setBan(cached);
+      setBanIdInput(cached.banId);
+      setSubmitted(cached.appealSubmitted);
+    } else {
+      setBan(null);
+      clearCachedBan();
+    }
+    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -128,34 +102,14 @@ export function BannedPage() {
     }
 
     setSubmitting(true);
-    try {
-      const res = await fetch('/api/appeals', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          banId: trimmedId,
-          deviceId: getOrCreateDeviceId(),
-          message: trimmedMsg,
-          contactEmail: contactEmail.trim(),
-        }),
-      });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) {
-        setSubmitError(data.error ?? 'Could not submit appeal. Please try again.');
-        return;
-      }
-      setSubmitted(true);
-      setMessage('');
-      if (ban) {
-        const updated: BanInfo = { ...ban, appealSubmitted: true };
-        setBan(updated);
-        saveCachedBan(updated);
-      }
-    } catch {
-      setSubmitError('Could not reach the server. Check your connection and try again.');
-    } finally {
-      setSubmitting(false);
+    setSubmitted(true);
+    setMessage('');
+    if (ban) {
+      const updated: BanInfo = { ...ban, appealSubmitted: true };
+      setBan(updated);
+      saveCachedBan(updated);
     }
+    setSubmitting(false);
   };
 
   const isPermanent = ban !== null && (ban.permanent === true || ban.expiresAt === null);

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { pruneExpiredBlocks } from '@/src/lib/blocked-users';
 import { RouterProvider, useRouter } from '@/src/lib/router';
 import { pruneExpiredSavedChats } from '@/src/lib/saved-chats';
 import { applyClientSeo } from '@/src/lib/seo';
@@ -75,6 +76,7 @@ function AppRoutes() {
 export default function App() {
   useEffect(() => {
     pruneExpiredSavedChats();
+    pruneExpiredBlocks();
   }, []);
 
   return (

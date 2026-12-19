@@ -28,7 +28,7 @@ export const SUPPORT_FAQ: SharedFaqItem[] = [
     id: 'saved-chats',
     question: 'Are my normal chats saved anywhere?',
     answer:
-      'No. Regular text messages stay only in server memory while both people are connected. As soon as someone leaves, presses Next, or the reconnect window ends, the chat is deleted from memory. Nothing is saved to a database — if a chat is reported, up to the last 50 messages are logged for review.',
+      'No. Regular text messages travel through Supabase Realtime and are not stored in a database. When you leave or press Next, the conversation is gone. Only when a chat is reported are up to the last 50 messages saved for safety review.',
   },
   {
     id: 'bangla-banglish',
@@ -38,33 +38,33 @@ export const SUPPORT_FAQ: SharedFaqItem[] = [
   },
   {
     id: 'reconnect',
-    question: 'What happens if my internet drops or I reload the page?',
+    question: 'What happens if I leave or lose connection?',
     answer:
-      'A sudden network drop keeps your room open for up to 2 minutes so you can return automatically. A normal page refresh gives you about 10 seconds to reconnect. Pressing Leave or confirming Next ends the chat right away.',
+      'Live chat rooms are ephemeral. If the other person closes their tab or loses connection, presence notices it and shows "Stranger left the chat" so you can tap Next right away.',
   },
   {
     id: 'masking',
     question: 'Why were parts of my message masked or blocked?',
     answer:
-      'To protect anonymity and reduce scams, Adda Dei automatically masks phone numbers, email addresses, and many links, and blocks certain abusive or unsafe terms across Bangla, Banglish, and English.',
+      'To protect anonymity and reduce scams, Adda Dei automatically masks phone numbers, email addresses, links, and social handles with ***, and checks both sent and received messages against Bangla, Banglish, and English safety filters.',
   },
   {
     id: 'spam-protection',
     question: 'How does Adda Dei slow down spam and bots?',
     answer:
-      'Without blocking real visitors behind a widget, the server uses in-memory rate limits, a short delay before the first message in a new chat, a hidden honeypot field on forms, and automatic spam cooldowns.',
+      'Without blocking real visitors behind a widget, Adda Dei limits messages to 1,000 characters, 1 message every 700ms, and 30 per minute, and includes hidden honeypot fields on forms.',
   },
   {
     id: 'report-block',
     question: 'How do reporting and blocking work?',
     answer:
-      'Use the report or block controls inside any chat menu. Reporting logs up to the last 50 messages of that chat for review. Blocking stores a one-way SHA-256 hashed pair in server memory so you are not matched with that person again while the server runs.',
+      'Use the three-dot menu inside any chat. Reporting saves up to the last 50 messages of that chat in our reports table for safety review and ends the chat. Blocking saves the stranger’s anonymous ID in your browser for 30 days so matching skips them.',
   },
   {
     id: 'country-display',
     question: 'Does the stranger see my city or IP address?',
     answer:
-      'No. If you and the stranger are in different countries, only the country flag and country name may appear (derived from a two-letter country header). Your IP address, city, and device ID are never shared with other users.',
+      'No. If you and the stranger are in different countries, only the country flag and country name may appear (read from a two-letter country header). Your IP address and city are never shared with other users.',
   },
   {
     id: 'underage',
@@ -140,7 +140,7 @@ export const INDEXABLE_ROUTES: SeoRouteMeta[] = [
     label: 'Privacy policy',
     title: 'Privacy Policy — Adda Dei',
     description:
-      'Understand what Adda Dei never collects, why live chats stay in server memory only, how reported chats are logged for review, and how hashing protects your privacy.',
+      'Understand what Adda Dei never collects, how live chats travel over Supabase Realtime without being stored, how matching uses a temporary waiting list, and how reported chats (last 50 messages) are saved for review.',
     indexable: true,
     changefreq: 'monthly',
     priority: '0.5',

@@ -23,21 +23,11 @@ export const MAX_REPORT_NOTE_LENGTH = 400;
 export const MAX_APPEAL_LENGTH = 1000;
 export const MAX_ROOM_MESSAGES = 1000;
 export const REPORT_CONTEXT_MESSAGES = 50;
-export const RECONNECT_GRACE_MS = 120_000;
-export const PAGEHIDE_GRACE_MS = 10_000;
-export const RECENT_ROOM_REPORT_WINDOW_MS = 60_000;
-export const MIN_FIRST_MESSAGE_DELAY_MS = 600;
-
-export const RETENTION_MS = {
-  reports: 90 * 24 * 60 * 60 * 1000,
-  flaggedMessages: 7 * 24 * 60 * 60 * 1000,
-  blocks: 30 * 24 * 60 * 60 * 1000,
-  sessions: 60 * 60 * 1000,
-  safetyRecords: 30 * 24 * 60 * 60 * 1000,
-  spamTrackers: 24 * 60 * 60 * 1000,
-} as const;
-
-export const SESSION_IDLE_TTL_MS = RETENTION_MS.sessions;
+export const MIN_MESSAGE_INTERVAL_MS = 700;
+export const MAX_MESSAGES_PER_MINUTE = 30;
+export const MATCH_POLL_INTERVAL_MS = 2000;
+export const TYPING_THROTTLE_MS = 2000;
+export const SEEN_BATCH_MS = 450;
 
 export interface CountryInfo {
   code: string;
@@ -85,136 +75,12 @@ export interface WordEntry {
   updatedAt: number;
 }
 
-export type FlaggedReason = 'underage' | 'self_harm' | 'spam' | 'severe_word';
 export type SubmissionType = 'feedback' | 'support' | 'feature_request';
 
 export interface DraftMetrics {
   typingEvents: number;
   pastedChars: number;
   draftDurationMs: number;
-}
-
-export interface SessionSnapshot {
-  sessionToken: string;
-  roomId: string;
-  region: RegionPreference;
-  partnerCountry: CountryInfo | null;
-  partnerConnected: boolean;
-  partnerGraceMs?: number;
-  messages: ChatMessage[];
-  seenUpToId: string | null;
-}
-
-export interface QueueJoinPayload {
-  sessionToken?: string;
-  deviceId?: string;
-  honeypot?: string;
-  region: RegionPreference;
-  ageConfirmed: boolean;
-  rulesAccepted: boolean;
-}
-
-export interface QueueUpdateRegionPayload {
-  region: RegionPreference;
-}
-
-export interface SessionResumePayload {
-  sessionToken: string;
-  deviceId?: string;
-}
-
-export interface ChatSendPayload {
-  clientMessageId: string;
-  text: string;
-  metrics?: DraftMetrics;
-}
-
-export interface ChatReactPayload {
-  messageId: string;
-  emoji: ReactionEmoji | null;
-}
-
-export interface ChatSeenPayload {
-  upToMessageId: string;
-}
-
-export interface ChatReportPayload {
-  reason: ReportReason;
-  note?: string;
-}
-
-export interface ChatSendAck {
-  ok: boolean;
-  message?: ChatMessage;
-  masked?: boolean;
-  mildFlagged?: boolean;
-  blocked?: boolean;
-  selfHarmSupport?: boolean;
-  ageReminder?: boolean;
-  ban?: BanInfo;
-  error?: string;
-}
-
-export interface ChatReportAck {
-  ok: boolean;
-  error?: string;
-}
-
-export interface ChatBlockAck {
-  ok: boolean;
-  error?: string;
-}
-
-export interface QueueJoinAck {
-  ok: boolean;
-  sessionToken?: string;
-  countryCode?: string | null;
-  ban?: BanInfo;
-  error?: string;
-}
-
-export interface SessionResumeAck {
-  ok: boolean;
-  status: 'active' | 'expired' | 'banned';
-  snapshot?: SessionSnapshot;
-  ban?: BanInfo;
-}
-
-export interface ServerToClientEvents {
-  'session:hello': (payload: { countryCode: string | null }) => void;
-  'queue:waiting': (payload: { region: RegionPreference; queuedAt: number }) => void;
-  'chat:matched': (payload: {
-    sessionToken: string;
-    roomId: string;
-    region: RegionPreference;
-    partnerCountry: CountryInfo | null;
-    matchedAt: number;
-  }) => void;
-  'chat:message': (message: ChatMessage) => void;
-  'chat:reaction': (payload: { messageId: string; reactions: ChatReactions }) => void;
-  'chat:seen': (payload: { upToMessageId: string }) => void;
-  'partner:status': (payload: { connected: boolean; graceMs?: number }) => void;
-  'chat:ended': (payload: { reason: ChatEndReason; canReportRecent?: boolean }) => void;
-  'chat:error': (payload: { message: string }) => void;
-  'safety:warning': (payload: { message: string }) => void;
-  'safety:age-reminder': () => void;
-  'safety:self-harm': () => void;
-  'safety:banned': (ban: BanInfo) => void;
-}
-
-export interface ClientToServerEvents {
-  'queue:join': (payload: QueueJoinPayload, ack?: (res: QueueJoinAck) => void) => void;
-  'queue:cancel': () => void;
-  'queue:update-region': (payload: QueueUpdateRegionPayload) => void;
-  'session:resume': (payload: SessionResumePayload, ack?: (res: SessionResumeAck) => void) => void;
-  'session:pagehide': () => void;
-  'chat:send': (payload: ChatSendPayload, ack?: (res: ChatSendAck) => void) => void;
-  'chat:react': (payload: ChatReactPayload) => void;
-  'chat:seen': (payload: ChatSeenPayload) => void;
-  'chat:report': (payload: ChatReportPayload, ack?: (res: ChatReportAck) => void) => void;
-  'chat:block': (ack?: (res: ChatBlockAck) => void) => void;
-  'chat:next': (payload?: { region?: RegionPreference }) => void;
-  'chat:leave': () => void;
 }
 
 const EXCLUDED_COUNTRY_CODES = new Set(['XX', 'T1', 'A1', 'A2', 'O1', 'ZZ']);

@@ -50,8 +50,7 @@ export function ReportSheet({
     <BottomSheet open={open} onClose={onClose} title="Report this chat">
       <form onSubmit={handleSubmit} className="space-y-4">
         <p className="m-0 text-sm leading-relaxed text-muted">
-          Reporting ends this chat, logs only the last 50 messages for review, and connects you
-          with someone new.
+          Reporting ends this chat and saves only the last 50 messages for safety review.
         </p>
 
         <fieldset className="m-0 border-0 p-0">
@@ -133,7 +132,7 @@ export function ReportSheet({
             disabled={submitting}
             className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--terracotta-solid)] px-5 py-2.5 text-sm font-semibold text-[#FFFDF8] transition-colors hover:bg-terracotta-hover whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
-            {submitting ? 'Submitting…' : 'Report and find next'}
+            {submitting ? 'Submitting…' : 'Submit report'}
           </button>
         </div>
       </form>
